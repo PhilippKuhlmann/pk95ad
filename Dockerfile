@@ -22,11 +22,12 @@ RUN apt-get update \
 		/usr/share/samba/setup/idmap_init.ldif \
 	&& grep -qx 'lowerBound: 20000' /usr/share/samba/setup/idmap_init.ldif \
 	&& grep -qx 'upperBound: 59999' /usr/share/samba/setup/idmap_init.ldif \
-	&& mkdir -p /var/lib/pk95ad /etc/chrony /run/chrony
+	&& mkdir -p /var/lib/pk95ad /etc/chrony /run/chrony \
+	&& chmod 0750 /run/chrony
 
 COPY pk95ad /opt/pk95ad/pk95ad
 
-ARG VERSION=1.5.0
+ARG VERSION=1.5.1
 ENV PYTHONPATH=/opt/pk95ad \
 	PYTHONUNBUFFERED=1 \
 	PYTHONDONTWRITEBYTECODE=1 \

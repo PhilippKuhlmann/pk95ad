@@ -109,9 +109,15 @@ class App:
 
     def _chrony_line(self, line: str) -> None:
         """chrony keeps running when it cannot bind port 123; spot that in its log."""
+        # Only the NTP socket on the DC address counts; chrony listens nowhere else since 1.5.1.
         low = line.lower()
-        if "could not open" in low or "address already in use" in low or "could not bind" in low:
-            self.ntp_error = "NTP nicht verfügbar: Port 123/udp ist im LXC belegt."
+        if ("ntp socket" in low or ":123" in low) and (
+                "could not open" in low or "address already in use" in low or "could not bind" in low):
+            self.ntp_error = "NTP nicht verfügbar: Port 123/udp ist auf der Adresse des DC belegt."
+
+    def _ntp_addresses(self) -> tuple[str, str]:
+        s = self.settings or {}
+        return s.get("host_ip", ""), s.get("host_ipv6", "")
 
     def ntp_info(self) -> dict:
         """Status of signed NTP for domain members. Never blocks Samba."""
@@ -149,7 +155,7 @@ class App:
             settings["ntp_servers"] = servers
             self.save_settings(settings)
             if self.cfg.ntp:
-                write_text(self.cfg.chrony_conf, smbconf.chrony(self.cfg, servers))
+                write_text(self.cfg.chrony_conf, smbconf.chrony(self.cfg, servers, *self._ntp_addresses()))
                 if self.cfg.manage_processes:
                     self.chrony.stop(timeout=10)
                     self.ntp_error = ""
@@ -175,9 +181,12 @@ class App:
         except OSError as exc:
             log.warning("cannot prepare %s: %s", signd, exc)
         if self.cfg.ntp:
-            write_text(self.cfg.chrony_conf, smbconf.chrony(self.cfg, self.ntp_servers()))
+            write_text(self.cfg.chrony_conf, smbconf.chrony(self.cfg, self.ntp_servers(), *self._ntp_addresses()))
             if self.cfg.manage_processes:
                 os.makedirs("/run/chrony", exist_ok=True)
+                # chronyd only opens its command socket in a private directory ("Wrong permissions on
+                # /run/chrony" otherwise); with cmdport 0 chronyc has no other way in.
+                os.chmod("/run/chrony", 0o750)
 
     def start_services(self) -> None:
         if not self.cfg.manage_processes or self.state() != "ready":

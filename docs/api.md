@@ -40,7 +40,7 @@ answers (everything else `401`). Useful for scripts and tests.
 
 ## Core protocol routes
 
-- `GET /core/health` → `200 {"ok": true, "version": "1.5.0", "state": "ready"}` as soon as the API serves
+- `GET /core/health` → `200 {"ok": true, "version": "1.5.1", "state": "ready"}` as soon as the API serves
   requests – also before setup (`state: "unconfigured"`) and while Samba is down (that shows up in
   `/api/status` and as event `ad.samba.down`).
 - `GET /core/manifest` → see below.
@@ -55,7 +55,7 @@ answers (everything else `401`). Useful for scripts and tests.
 {
   "id": "ad",
   "name": "PK95 AD",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "protocol": 1,
   "icon": "key",
   "menu": [
@@ -158,7 +158,7 @@ start Samba, wait until LDAP answers, send `ad.setup.done`.
 
 ```json
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "core_mode": true,
   "state": "ready",
   "started_at": 1762700000000,
@@ -314,6 +314,13 @@ back to the plain host clock (`local stratum 10`) when none is reachable. Samba'
   (Core shows „wird geprüft“). Only `warn` and `error` go into the `warnings` of `/api/domain`.
 - `serving`: the `ntp` object of `/api/status` without `time` (signed NTP for domain members).
 - Works before setup too (then with the default servers). Every `chronyc` call has a 1.5 s timeout.
+
+Listening (1.5.1): chronyd binds only the DC's address and `::1` (`bindaddress 192.0.2.10`, `bindaddress ::1`; the DC's
+IPv6 address instead of `::1` if it has one), never `0.0.0.0` or `[::]`, so another NTP app in the same LXC (PK95 Time)
+can serve port 123 on its own address. Before setup there is no DC address: `port 0`, chronyd only measures as a
+client. `cmdport 0`: no UDP command port 323, `chronyc` uses the Unix socket inside the container. `serving.message`
+„NTP nicht verfügbar: Port 123/udp ist auf der Adresse des DC belegt.“ only appears when that address is taken.
+To use PK95 Time as reference, put its address into `servers`.
 
 ### `PUT /api/time`
 

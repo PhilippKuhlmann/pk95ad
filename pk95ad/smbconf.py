@@ -74,14 +74,25 @@ def hosts_with_dc(text: str, s: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def chrony(cfg, servers: list[str] | None = None) -> str:
+def chrony(cfg, servers: list[str] | None = None, host_ip: str = "", host_ipv6: str = "") -> str:
     """chronyd -x: measures the host clock against the reference servers (never sets it), serves signed NTP
-    to domain members, and falls back to the local clock (stratum 10) when no server is reachable."""
+    to domain members, and falls back to the local clock (stratum 10) when no server is reachable.
+
+    It listens only on the DC's own addresses (never the wildcard), so another NTP app in the same LXC (PK95 Time)
+    can use port 123 on its own address. No DC address yet (before setup): port 0, client only. cmdport 0: chronyc
+    talks over the Unix socket inside the container, so two chronyd in one network namespace do not both claim
+    127.0.0.1:323."""
     from .ntptime import chrony_lines
 
+    if host_ip:
+        listen = [f"bindaddress {host_ip}", f"bindaddress {host_ipv6 or '::1'}"]
+    else:
+        listen = ["port 0"]
     return "\n".join([
         "# Written by PK95 AD on every start. Reference servers: PK95 Core → AD → Domäne → Zeit.",
         *chrony_lines(servers or []),
+        *listen,
+        "cmdport 0",
         "local stratum 10",
         "allow all",
         f"ntpsigndsocket {os.path.join(cfg.samba_dir, 'ntp_signd')}",
