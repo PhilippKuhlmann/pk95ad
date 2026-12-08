@@ -184,6 +184,9 @@ class App:
             write_text(self.cfg.chrony_conf, smbconf.chrony(self.cfg, self.ntp_servers(), *self._ntp_addresses()))
             if self.cfg.manage_processes:
                 os.makedirs("/run/chrony", exist_ok=True)
+                # chronyd only opens its command socket in a private directory ("Wrong permissions on
+                # /run/chrony" otherwise); with cmdport 0 chronyc has no other way in.
+                os.chmod("/run/chrony", 0o750)
 
     def start_services(self) -> None:
         if not self.cfg.manage_processes or self.state() != "ready":
