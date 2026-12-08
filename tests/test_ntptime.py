@@ -33,6 +33,21 @@ class ServersTest(unittest.TestCase):
                     ntptime.check_servers(body)
                 self.assertIn(field, e.exception.fields)
 
+    def test_chrony_listens_only_on_the_dc_address(self):
+        lines = smbconf.chrony(config.Config(), ["de.pool.ntp.org"], "192.0.2.10").splitlines()
+        self.assertIn("bindaddress 192.0.2.10", lines)
+        self.assertIn("bindaddress ::1", lines)  # no IPv6 on the DC: never [::]:123
+        self.assertIn("cmdport 0", lines)  # chronyc via the Unix socket, no 127.0.0.1:323
+        self.assertNotIn("port 0", lines)
+        self.assertFalse(any(x.startswith("bindaddress 0.0.0.0") or x == "bindaddress ::" for x in lines))
+        with_v6 = smbconf.chrony(config.Config(), [], "192.0.2.10", "2001:db8::10").splitlines()
+        self.assertEqual([x for x in with_v6 if x.startswith("bindaddress")],
+                         ["bindaddress 192.0.2.10", "bindaddress 2001:db8::10"])
+        before_setup = smbconf.chrony(config.Config(), ["de.pool.ntp.org"]).splitlines()
+        self.assertIn("port 0", before_setup)  # client only, no server
+        self.assertFalse(any(x.startswith("bindaddress") for x in before_setup))
+        self.assertIn("ntpsigndsocket /var/lib/samba/ntp_signd", lines)
+
     def test_chrony_conf(self):
         text = smbconf.chrony(config.Config(), ["de.pool.ntp.org", "ptbtime1.ptb.de", "192.0.2.1"])
         lines = text.splitlines()

@@ -479,6 +479,13 @@ def main():
     wild = [x for x in ports.splitlines() if any(f"{a}:{p} " in x for a in ("0.0.0.0", "*", "[::]")
                                                  for p in ("88", "389", "445", "636", "3268"))]
     check(not wild, f"AD ports only on lo and the DC address (wildcard: {wild})")
+    _, udp = dexec("ss", "-lunH")
+    ntp = [x.split()[3] for x in udp.splitlines() if x.split()[3].endswith(":123")]
+    check(ntp and not any(a.startswith(("0.0.0.0:", "*:", "[::]:")) for a in ntp)
+          and any(a.startswith(odj["domain"]["dc"]["ip"] + ":") for a in ntp),
+          f"chrony listens on 123 only on the DC address (1.5.1): {ntp}")
+    cmd = [x.split()[3] for x in udp.splitlines() if x.split()[3].endswith(":323")]
+    check(not cmd, f"no chrony command port 323 (cmdport 0): {cmd}")
 
     print("== cleanup and move")
     _, other = call("POST", "/api/ous", {"name": "Andere"}, expect=201)

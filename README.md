@@ -25,6 +25,9 @@ die Anmeldung an der Domäne ist das unkritisch; braucht man Client-Einträge, l
 AD → DNS an (`/api/dns/…`).
 
 Zeit: chrony liefert signiertes NTP für die Domänenmitglieder (Port 123/udp, stellt die Uhr des LXC nie).
+Seit 1.5.1 lauscht chrony nur auf der Adresse des DC (und `::1`), nie auf allen Adressen. So kann eine eigene
+NTP-App wie PK95 Time im selben LXC Port 123 auf ihrer eigenen Adresse nutzen. Den Kommando-Port 323 öffnet
+chrony nicht (`cmdport 0`); `chronyc` spricht über den Unix-Socket im Container.
 Ist der Port belegt, läuft Samba trotzdem; Core zeigt dann „NTP nicht verfügbar“.
 
 Belegte Ports im LXC: 88, 123/udp, 135, 137–139, 389, 445, 464, 636, 3268, 3269, 5300 (Samba-DNS),
