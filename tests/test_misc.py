@@ -70,14 +70,14 @@ class IdmapTest(unittest.TestCase):
 
 
 class ResolverTest(unittest.TestCase):
-    LXC = "# from the LXC\nnameserver 10.10.250.1\nnameserver 127.0.0.1\nnameserver 9.9.9.9\nnameserver 1.1.1.1\n" \
-          "search kuhlmannit.de\noptions edns0 timeout:5\n"
+    LXC = "# from the LXC\nnameserver 198.51.100.1\nnameserver 127.0.0.1\nnameserver 9.9.9.9\nnameserver 1.1.1.1\n" \
+          "search muster.internal\noptions edns0 timeout:5\n"
 
     def test_render_puts_pk95_dns_first_and_keeps_the_original(self):
         out = resolver.render(resolver.original_lines(self.LXC), "ad.example.com")
         lines = [x for x in out.splitlines() if not x.startswith("#")]
-        self.assertEqual(lines, ["nameserver 127.0.0.1", "nameserver 10.10.250.1", "nameserver 9.9.9.9",
-                                 "search ad.example.com kuhlmannit.de", "options timeout:2 attempts:2 edns0"])
+        self.assertEqual(lines, ["nameserver 127.0.0.1", "nameserver 198.51.100.1", "nameserver 9.9.9.9",
+                                 "search ad.example.com muster.internal", "options timeout:2 attempts:2 edns0"])
         # Rewriting our own file keeps the LXC's original, not our lines.
         self.assertEqual(resolver.original_lines(out), self.LXC.splitlines())
         self.assertEqual(resolver.render(resolver.original_lines(out), "ad.example.com"), out)
