@@ -42,6 +42,13 @@ Gruppenrichtlinien mit ihren Verknüpfungen (Domäne oder Organisationseinheit) 
 
 Gruppen der Domäne mit Typ, Bereich und Mitgliederzahl; integrierte Gruppen sind markiert.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/domain-dark.png">
+  <img alt="PK95 AD: Domäne mit Diensten und Uhrzeit" src="docs/screenshots/domain-light.png">
+</picture>
+
+Die Domäne auf einen Blick: Domänencontroller, Dienste, Uhrzeit und Abgleich mit den Zeitservern.
+
 ## Installation über PK95 Core (empfohlen)
 
 1. PK95 Core installieren: ein Befehl auf dem Proxmox-Host, siehe
