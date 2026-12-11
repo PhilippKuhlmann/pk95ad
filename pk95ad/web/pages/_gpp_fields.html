@@ -140,7 +140,7 @@
             </div>
             <div class="flex min-w-0 flex-col">
                 <div class="flex min-h-5 items-center justify-between gap-2"><label class="block font-medium text-sm text-gray-900 dark:text-gray-100" :for="'sc-target-' + e"><span x-text="current.target_type === 'file' ? 'Pfad' : 'Adresse'"></span><span class="ml-0.5 text-red-500" aria-hidden="true">*</span></label></div>
-                {% text :id="'sc-target-' + e" model="current.target_path" :field="'gpp.shortcuts.' + e + '.target_path'" :placeholder="current.target_type === 'file' ? '\\\\server\\programme\\app.exe' : 'https://intranet.example.de'" class="mt-1 w-full font-mono text-sm" %}
+                {% text :id="'sc-target-' + e" model="current.target_path" :field="'gpp.shortcuts.' + e + '.target_path'" :placeholder="current.target_type === 'file' ? '\\\\server\\programme\\app.exe' : 'https://intranet.example.com'" class="mt-1 w-full font-mono text-sm" %}
                 {% help :text="current.target_type === 'file' ? 'UNC-Pfad, etwa einer Datei oder eines Programms auf einer Freigabe.' : 'Beginnt mit http:// oder https://.'" %}
                 {% error :field="'gpp.shortcuts.' + e + '.target_path'" %}
             </div>

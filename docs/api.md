@@ -111,7 +111,7 @@ Without a provisioned domain the app reports `state: "unconfigured"`.
   "log": [],
   "defaults": {
     "hostname": "dc1",
-    "host_ips": ["192.168.1.10"],
+    "host_ips": ["192.0.2.10"],
     "dns_forwarder": "127.0.0.1"
   },
   "domain": null
@@ -133,7 +133,7 @@ Without a provisioned domain the app reports `state: "unconfigured"`.
   "realm": "ad.example.com",
   "netbios_domain": "EXAMPLE",
   "hostname": "dc1",
-  "host_ip": "192.168.1.10",
+  "host_ip": "192.0.2.10",
   "dns_forwarder": "127.0.0.1",
   "admin_password": "…"
 }
@@ -177,7 +177,7 @@ start Samba, wait until LDAP answers, send `ad.setup.done`.
     "services": { "ldap": true, "kerberos": true, "smb": true, "dns": true }
   },
   "ntp": { "running": true, "available": true, "message": "" },
-  "domain": { "realm": "ad.example.com", "netbios_domain": "EXAMPLE", "hostname": "dc1", "host_ip": "192.168.1.10" }
+  "domain": { "realm": "ad.example.com", "netbios_domain": "EXAMPLE", "hostname": "dc1", "host_ip": "192.0.2.10" }
 }
 ```
 
@@ -202,7 +202,7 @@ unexpected exit. `domain` is `null` before setup.
   "netbios_domain": "EXAMPLE",
   "base_dn": "DC=ad,DC=example,DC=com",
   "sid": "S-1-5-21-…",
-  "dc": { "hostname": "dc1", "fqdn": "dc1.ad.example.com", "ip": "192.168.1.10" },
+  "dc": { "hostname": "dc1", "fqdn": "dc1.ad.example.com", "ip": "192.0.2.10" },
   "domain_level": "2008_R2",
   "forest_level": "2008_R2",
   "samba_version": "4.22.3-Debian",
@@ -241,7 +241,7 @@ fewer than 10 % of the range are left.
 
 ### `PUT /api/domain/settings`
 
-Body `{"dns_forwarder": "192.168.1.1"}` → `200` domain object. Rewrites `smb.conf` and restarts Samba
+Body `{"dns_forwarder": "192.0.2.1"}` → `200` domain object. Rewrites `smb.conf` and restarts Samba
 (a few seconds without LDAP/Kerberos).
 
 ### `GET /api/domain/password-policy` / `PUT /api/domain/password-policy`
@@ -531,7 +531,7 @@ Domain controllers → `403`. A name used by a user or group → `409`.
 
 ```json
 { "computer": { …computer details… }, "created": true, "odj": "<base64 provisioning data>",
-  "domain": { "realm": "ad.example.com", "netbios_domain": "EXAMPLE", "dc": { "hostname": "dc1", "ip": "192.168.1.10" } } }
+  "domain": { "realm": "ad.example.com", "netbios_domain": "EXAMPLE", "dc": { "hostname": "dc1", "ip": "192.0.2.10" } } }
 ```
 
 The blob and the password are never logged or stored. If composing fails, a newly created account is deleted again
@@ -555,7 +555,7 @@ Record (same shape as PK95 DNS records):
 
 ```json
 { "id": "a1b2c3…", "zone": "ad.example.com", "name": "nas.ad.example.com", "type": "A",
-  "value": "192.168.1.20", "ttl": 900, "priority": 0, "weight": 0, "port": 0,
+  "value": "192.0.2.20", "ttl": 900, "priority": 0, "weight": 0, "port": 0,
   "dynamic": false, "system": false }
 ```
 

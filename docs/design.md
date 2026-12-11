@@ -185,7 +185,7 @@ file says so in its header). `/etc/krb5.conf` is copied from `private/krb5.conf`
     server role = active directory domain controller
     dns forwarder = 127.0.0.1
     dns port = 5300
-    interfaces = lo 192.168.1.10
+    interfaces = lo 192.0.2.10
     bind interfaces only = yes
     rpc server dynamic port range = 49152-49200
     idmap_ldb:use rfc2307 = yes
