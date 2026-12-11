@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import sys
 import threading
 
-from . import VERSION, config, httpapi, routes
+from . import VERSION, config, httpapi, routes, ui
 from .app import App
 
 log = logging.getLogger("pk95ad")
@@ -20,9 +21,15 @@ def main() -> int:
     if cfg.core_mode and len(cfg.token) < httpapi.MIN_TOKEN:
         log.warning("PK95_CORE_TOKEN is missing or shorter than %d characters: every API call will get 401",
                     httpapi.MIN_TOKEN)
+    # web interface: only with PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH (ui.py)
+    try:
+        web = ui.from_env(os.environ, VERSION)
+    except (ui.UiConfigError, OSError) as exc:
+        log.error("web interface: %s", exc)
+        return 2
     app = App(cfg)
     app.boot()
-    server = httpapi.serve(cfg.listen_host, cfg.listen_port, routes.build(app), cfg.token, cfg.core_mode)
+    server = httpapi.serve(cfg.listen_host, cfg.listen_port, routes.build(app), cfg.token, cfg.core_mode, web)
 
     def stop(signum, _frame):
         log.info("signal %s, shutting down", signum)
@@ -30,8 +37,9 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    log.info("PK95 AD %s listening on %s:%d (core mode: %s, state: %s)", VERSION, cfg.listen_host,
-             cfg.listen_port, cfg.core_mode, app.state())
+    log.info("PK95 AD %s listening on %s:%d (core mode: %s, state: %s, web interface: %s)", VERSION,
+             cfg.listen_host, cfg.listen_port, cfg.core_mode, app.state(),
+             f"on, user {web.credentials.user}" if web else "off")
     try:
         server.serve_forever()
     finally:

@@ -148,8 +148,8 @@ def build(app: App) -> Router:
         return Response(204)
     r.add("DELETE", f"/api/computers/{ID}", ready(computer_delete))
     # Offline domain join for member servers (1.5.0). Every answer carries Cache-Control: no-store; the
-    # blob is never logged or stored.
-    r.add("POST", "/api/computers/odj", ready(lambda req, s: accounts.computer_odj(s, req.json())))
+    # blob is never logged or stored. Bearer token only: the blob never goes to the browser of the web interface.
+    r.add("POST", "/api/computers/odj", ready(lambda req, s: accounts.computer_odj(s, req.json())), session=False)
 
     # DNS
     zone = "{zone:[A-Za-z0-9._-]+}"

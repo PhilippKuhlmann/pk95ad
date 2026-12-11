@@ -10,3 +10,4 @@ catalog/
 .env
 .env.*
 docker-compose.yml
+tools/

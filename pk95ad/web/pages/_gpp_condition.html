@@ -1,0 +1,26 @@
+<!-- the condition of a preferences row: all / members / all except members of a security group (partials/gpp/condition.blade.php) -->
+<fieldset class="mt-4 rounded-lg border border-gray-300 bg-white p-4 dark:border-gray-600 dark:bg-gray-800" data-gpp-condition>
+    <legend class="flex items-center gap-1.5 px-1 text-sm font-DINPro-bold text-gray-900 dark:text-gray-100">{% icon name="shield" class="h-4 w-4 text-cerulean-600 dark:text-cerulean-400" %}Bedingung</legend>
+    <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div class="flex min-w-0 flex-col">
+            {% label :for="k.key + '-cond-' + e" text="Gilt für" %}
+            {% select :id="k.key + '-cond-' + e" model="current.condition" :field="'gpp.' + k.key + '.' + e + '.condition'" x-on:change="conditionChanged(current)" class="mt-1" %}
+                <template x-for="[v, l] in conditions(k)" :key="v"><option :value="v" x-text="l" :selected="v === current.condition"></option></template>
+            </select>
+            {% error :field="'gpp.' + k.key + '.' + e + '.condition'" %}
+        </div>
+        <template x-if="current.condition !== 'all'">
+            <div class="flex min-w-0 flex-col">
+                {% label text="Sicherheitsgruppe" required %}
+                {% combobox model="current.group" label="Sicherheitsgruppe" options="groupOptions" placeholder="Gruppe wählen …" search class="mt-1" %}
+                {% help text="Sicherheitsgruppen aus „Gruppen“." %}
+                <a x-show="chosenGroup(current)" :href="'/groups?q=' + encodeURIComponent(chosenGroup(current) || '')" target="_blank" rel="noopener"
+                    class="mt-1 inline-flex items-center gap-1 text-xs text-cerulean-700 hover:underline dark:text-cerulean-300" data-group-link>
+                    <span x-text="'Gruppe ' + chosenGroup(current) + ' öffnen'"></span>{% icon name="external" class="h-3 w-3" %}
+                </a>
+                {% error :field="'gpp.' + k.key + '.' + e + '.group'" %}
+            </div>
+        </template>
+    </div>
+    <p class="mt-2 text-xs text-gray-600 dark:text-gray-300" data-condition-summary x-text="conditionSummary(k, current)"></p>
+</fieldset>

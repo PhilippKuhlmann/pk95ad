@@ -1,0 +1,11 @@
+<!-- PK95 AD pages: the domain is not set up yet (409), or the app does not answer (partials/state.blade.php) -->
+<template x-if="notReady">
+    {% callout title="Die Domäne ist noch nicht eingerichtet" class="m-3" data-ad-not-ready %}
+        Benutzer, Gruppen, Computer, Gruppenrichtlinien, DNS und Skripte gibt es erst, wenn PK95 AD als Domänencontroller eingerichtet ist.
+    {% calloutactions %}
+        <a href="/domain" class="items-center justify-center gap-1.5 rounded-lg font-DINPro-bold shadow-xs transition-colors focus:outline-hidden focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-gray-800 inline-flex px-3 py-1.5 text-xs bg-cerulean-600 text-white hover:bg-cerulean-700 focus:ring-cerulean-500">Zum Einrichtungsassistenten</a>
+    {% endcallout %}
+</template>
+<template x-if="!notReady && loadError">
+    {% callout title="PK95 AD antwortet nicht" tone="gelb" class="m-3" %}<span x-text="loadError"></span>{% endcallout %}
+</template>

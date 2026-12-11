@@ -1,6 +1,7 @@
 # PK95 AD eigenständig (ohne PK95 Core), z. B. zum Testen. Start: docker compose up -d
-# Die API braucht dann PK95AD_TOKEN (mindestens 32 Zeichen) als Bearer-Token; eine eigene Oberfläche
-# gibt es in v1 nicht. Einrichtung: POST /api/setup (siehe docs/api.md).
+# Die API braucht dann PK95AD_TOKEN (mindestens 32 Zeichen) als Bearer-Token. Mit PK95_UI_PASSWORD (oder
+# PK95_UI_PASSWORD_HASH) zeigt PK95 AD seine Seiten selbst auf Port 8389 (README → Eigenständig mit Oberfläche);
+# ohne bleibt es bei der API. Einrichtung: in der Oberfläche oder POST /api/setup (siehe docs/api.md).
 #
 # network_mode host: ein Domänencontroller muss auf seiner echten Adresse mit den AD-Ports erreichbar
 # sein. Samba-DNS läuft auf 5300; ein DNS-Server auf Port 53 muss die AD-Zone dorthin weiterleiten.

@@ -225,6 +225,41 @@ Settings: see `docs/api.md` → Curated settings. `Registry.pol` is read and wri
 changed half's counter + 1 in both `GPT.INI` and `versionNumber`, extension names updated – otherwise
 Windows clients ignore the change.
 
+## Web interface (standalone, optional)
+
+Under PK95 Core, Core shows the AD pages. Without Core the app can serve the same pages itself, in Core's design
+(the ui-kit of PK95 Core, `ui-kit/dist` of v1.35.0 copied to `pk95ad/web/ui`, served under `/ui/`). It is **off
+unless configured**: only `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH` (bcrypt, `python3-bcrypt` in the image)
+switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `httpapi` never calls into `ui.py`:
+`/` and every route answer as before, in Core mode too.
+
+- **Pages** (`pk95ad/web/pages/<page>.html`): the content of Core's AD pages (titles, texts, columns, order), with
+  the kit's `layout.html` around them. The placeholders of the kit are filled in Python (`ui.fill`, one pass, values
+  HTML-escaped); `{% name … %}` macros in the page templates expand to the markup of Core's Blade components once at
+  start. The pages render in the browser (Alpine, `web/static/app.js`) and call the JSON API with `pk95.api()`: no
+  second data layer, the bearer token never goes to the browser.
+- **Login** `POST /login` (`username`, `password`, `csrf_token`), `POST /logout`. The login form carries a token
+  that must match the cookie `pk95ad_login` (double submit, `Path=/login`). User and password are compared in constant
+  time (SHA-256 digests with `hmac.compare_digest`, or `bcrypt.checkpw`). After 5 failed logins from one address
+  within 15 minutes further attempts answer `429` until the window has passed (behind a reverse proxy all clients
+  share the proxy's address).
+- **Session**: random 256-bit id in `pk95ad_session` (`HttpOnly`, `SameSite=Strict`, `Path=/`; `Secure` with
+  `PK95_UI_SECURE_COOKIE=1` or when the request came with `X-Forwarded-Proto: https`), kept in memory as SHA-256 of
+  the id: 12 h without a request or 24 h after the login end it; a restart signs everyone out. Every session has its
+  own CSRF token (`<meta name="csrf-token">`), required as `X-CSRF-Token` on every API call and as `csrf_token` on
+  the logout form.
+- **Secrets** never go to the browser: password fields are not bound to the page state (`data-secret`, read once
+  when the form is sent, then cleared), never pre-filled, never echoed (the login form echoes only the user name).
+  The offline domain join (`POST /api/computers/odj`) is not offered and refuses the session.
+- Every answer keeps `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; HTML pages add a
+  Content-Security-Policy (no inline scripts; `'unsafe-eval'` for Alpine), `X-Frame-Options: DENY` and
+  `Referrer-Policy: same-origin`. Static files are read once at start into a table: a request path only matches an
+  entry of it, never the file system.
+- Left out compared with Core, because they need other apps through Core: the conditional forwarding in PK95 DNS
+  (panel "Weiterleitung in PK95 DNS"), "PK95 Time übernehmen" and "Als Netzlaufwerk verteilen" from PK95 File.
+- Screenshots and the UI tests use `tools/ui_demo.py`: the real interface with a fixture API (example values), never
+  part of the image.
+
 ## Monitoring and events
 
 - Samba process: restart with backoff after an unexpected exit; `ad.samba.down` after an exit or 60 s without

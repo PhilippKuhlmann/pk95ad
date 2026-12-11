@@ -1,0 +1,132 @@
+<!-- DNS der Domäne (resources/views/modules/ad/dns.blade.php): the records of the AD zones. System records the DC needs
+     are read-only; editing a dynamic record makes it static. -->
+<div x-data="dnsPage" x-on:pk95-close="cancel()">
+    {% header title="DNS der Domäne" sub="Die Zonen der AD, beantwortet von Samba. PK95 DNS leitet Anfragen für die Domäne dorthin weiter. Einträge, die der Domänencontroller braucht, sind schreibgeschützt." %}
+        <template x-if="loaded && !notReady && editing === null && current && !current.system">
+            {% button x-on:click="create()" %}{% icon name="plus" class="h-4 w-4" sw="2.2" %}Eintrag hinzufügen</button>
+        </template>
+    {% endheader %}
+
+    {% include file="state" %}
+
+    <template x-if="editing !== null">
+        {% modal %}<span x-text="editing === 'new' ? 'Eintrag hinzufügen' : 'Eintrag bearbeiten'"></span>{% modalbody submit="save" %}
+            <p x-show="form.dynamic" class="mt-1 max-w-3xl text-sm text-gray-500 dark:text-gray-400">Ein Rechner hat diesen Eintrag selbst angemeldet. Nach dem Speichern ist er statisch und wird nicht mehr automatisch aktualisiert oder entfernt.</p>
+            <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-[1fr_2fr_1fr]">
+                <div class="flex min-w-0 flex-col">
+                    {% label for="ar-type" text="Typ" %}
+                    {% select id="ar-type" model="form.type" field="form.type" class="mt-1" %}
+                        <template x-for="t in types" :key="t"><option :value="t" x-text="LABELS[t]" :selected="t === form.type"></option></template>
+                    </select>
+                    {% error field="form.type" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="ar-name" text="Name" %}
+                    {% text id="ar-name" model="form.name" field="form.name" :placeholder="'nas.' + zone" class="mt-1 w-full font-mono text-sm" %}
+                    {% help :text="'Voller Hostname in der Zone, etwa nas.' + zone + '. Der Zonenname selbst steht für die Domäne.'" %}
+                    {% error field="form.name" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="ar-ttl" text="TTL (Sekunden)" %}
+                    {% text id="ar-ttl" model="form.ttl" field="form.ttl" inputmode="numeric" class="mt-1 w-full tabular-nums" %}
+                    {% help text="0 bis 604800, Standard 900." %}
+                    {% error field="form.ttl" %}
+                </div>
+            </div>
+            <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-4">
+                <template x-if="form.type === 'MX' || form.type === 'SRV'">
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="ar-prio" text="Priorität" %}
+                        {% text id="ar-prio" model="form.priority" field="form.priority" inputmode="numeric" class="mt-1 w-full tabular-nums" %}
+                        {% help text="Kleinere Zahl wird zuerst genutzt." %}
+                        {% error field="form.priority" %}
+                    </div>
+                </template>
+                <template x-if="form.type === 'SRV'">
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="ar-weight" text="Gewicht" %}
+                        {% text id="ar-weight" model="form.weight" field="form.weight" inputmode="numeric" class="mt-1 w-full tabular-nums" %}
+                        {% error field="form.weight" %}
+                    </div>
+                </template>
+                <template x-if="form.type === 'SRV'">
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="ar-port" text="Port" %}
+                        {% text id="ar-port" model="form.port" field="form.port" inputmode="numeric" class="mt-1 w-full tabular-nums" %}
+                        {% error field="form.port" %}
+                    </div>
+                </template>
+                <div class="flex min-w-0 flex-col" :class="valueSpan">
+                    <div class="flex min-h-5 items-center justify-between gap-2"><label class="block font-medium text-sm text-gray-900 dark:text-gray-100" for="ar-value" x-text="valueLabel"></label></div>
+                    <template x-if="form.type === 'TXT'">
+                        {% textarea id="ar-value" model="form.value" field="form.value" rows="3" class="mt-1" %}
+                    </template>
+                    <template x-if="form.type !== 'TXT'">
+                        {% text id="ar-value" model="form.value" field="form.value" class="mt-1 w-full font-mono text-sm" %}
+                    </template>
+                    {% help :text="({A: 'IPv4-Adresse, etwa 192.168.1.20.', AAAA: 'IPv6-Adresse.', CNAME: 'Der Name, auf den dieser Name zeigt.', MX: 'Hostname des Mailservers (keine IP-Adresse).', TXT: 'Beliebiger Text.', SRV: 'Hostname des Servers, der den Dienst anbietet.', PTR: 'Der Hostname, den die Rückwärtsauflösung liefern soll.'})[form.type] || ''" %}
+                    {% error field="form.value" %}
+                </div>
+            </div>
+        {% modalfoot %}
+        {% endmodal form save="Speichern" %}
+    </template>
+
+    <template x-if="loaded && !notReady && zones.length">
+        <div>
+            <div class="mx-3 mt-2 flex flex-wrap items-center gap-2">
+                {% combobox model="zone" label="Zone" options="zoneOptions" class="w-full sm:w-72" %}
+                {% combobox model="type" label="Typ" options="typeFilterOptions" placeholder="Alle Typen" reset="Alle Typen" search class="w-full sm:w-40" %}
+                <input type="search" x-model.debounce.400ms="q" placeholder="Name oder Wert enthält …" aria-label="Suche" class="rounded-lg border-gray-300 bg-white py-2 text-sm text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 w-full sm:w-60">
+                <button type="button" x-show="type !== '' || q !== ''" x-on:click="resetFilters()" class="text-sm text-cerulean-700 hover:underline dark:text-cerulean-300">Filter zurücksetzen</button>
+            </div>
+
+            <div class="loading-area" :aria-busy="busy ? 'true' : null" data-loading-area>
+                <template x-if="current && current.system">
+                    {% callout title="Systemzone" class="m-3" %}<span x-text="zone"></span> enthält nur Einträge, die Active Directory selbst verwaltet. Sie lassen sich hier ansehen, aber nicht ändern.{% endcallout %}
+                </template>
+                <template x-if="!rows.length && !loadError">
+                    {% empty message="type !== '' || q !== '' ? 'Keine passenden Einträge.' : 'Die Zone ist leer.'" %}
+                </template>
+                <template x-if="rows.length">
+                    <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 relative m-3 overflow-x-auto">
+                        <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100" data-ad-records>
+                            <thead class="border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                                <tr><th class="px-4 py-3">Name</th><th class="px-4 py-3">Typ</th><th class="px-4 py-3">Wert</th>
+                                    <th class="hidden px-4 py-3 text-right md:table-cell">TTL</th><th class="px-4 py-3"><span class="sr-only">Aktionen</span></th></tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                                <template x-for="r in rows" :key="r.id">
+                                    <tr :data-read-only="readOnly(r) ? '' : null">
+                                        <td class="min-w-36 px-4 py-3 align-top">
+                                            <span class="font-mono" x-text="breakable(r.name)"></span>
+                                            <span x-show="r.system" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium ml-1 bg-violet-100 text-violet-800 dark:bg-violet-900/70 dark:text-violet-100" data-tip="Braucht der Domänencontroller, schreibgeschützt">System</span>
+                                            <span x-show="r.dynamic" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium ml-1 bg-cerulean-100 text-cerulean-800 dark:bg-cerulean-900 dark:text-cerulean-100" data-tip="Vom Rechner selbst angemeldet">dynamisch</span>
+                                        </td>
+                                        <td class="whitespace-nowrap px-4 py-3 align-top"><span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-gray-100 font-mono text-gray-800 dark:bg-gray-700 dark:text-gray-100" x-text="r.type"></span></td>
+                                        <td class="min-w-48 max-w-md px-4 py-3 align-top font-mono">
+                                            <span x-show="r.type === 'TXT'" class="line-clamp-3 whitespace-pre-wrap break-words text-xs" :data-tip="r.type === 'TXT' ? r.value : null" x-text="r.value"></span>
+                                            <span x-show="r.type !== 'TXT'" x-text="breakable(r.value)"></span>
+                                            <span x-show="chips(r).length" class="mt-1 flex flex-wrap gap-1 font-sans">
+                                                <template x-for="chip in chips(r)" :key="chip"><span class="whitespace-nowrap rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-700 dark:bg-gray-700 dark:text-gray-200" x-text="chip"></span></template>
+                                            </span>
+                                        </td>
+                                        <td class="hidden px-4 py-3 text-right align-top tabular-nums md:table-cell" x-text="r.ttl"></td>
+                                        <td class="px-4 py-3 align-top">
+                                            <template x-if="!readOnly(r)">
+                                                <div class="flex justify-end gap-1">
+                                                    {% iconbtn title="Bearbeiten" x-on:click="edit(r)" %}{% icon name="pencil" class="h-4 w-4" %}</button>
+                                                    {% iconbtn :title="r.name + ' ' + r.type + ' löschen'" tone="rot" x-on:click="askDelete(r)" %}{% icon name="trash" class="h-4 w-4" %}</button>
+                                                </div>
+                                            </template>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </template>
+</div>

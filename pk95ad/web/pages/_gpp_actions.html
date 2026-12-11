@@ -1,0 +1,11 @@
+<!-- order, edit and remove of a preferences row (partials/gpp/list.blade.php); on a phone 2 × 2 -->
+<td class="px-2 py-2 align-top max-sm:w-[5.25rem] max-sm:min-w-[5.25rem] sm:px-3">
+    <div class="grid grid-cols-2 justify-items-end gap-1 sm:flex sm:justify-end">
+        {% iconbtn :title="k.rowLabel(row) + ' ' + k.moveLabels[0]" :disabled="i === 0" x-on:click="moveGpp(k, i, -1)" %}{% icon name="chevron-down" class="h-4 w-4 rotate-180" %}</button>
+        {% iconbtn :title="k.rowLabel(row) + ' ' + k.moveLabels[1]" :disabled="i === gpp[k.key].length - 1" x-on:click="moveGpp(k, i, 1)" %}{% icon name="chevron-down" class="h-4 w-4" %}</button>
+        <template x-if="!row.readonly">
+            {% iconbtn :title="k.rowLabel(row) + ' bearbeiten'" x-on:click="editGpp(k, i)" %}{% icon name="pencil" class="h-4 w-4" %}</button>
+        </template>
+        {% iconbtn :title="k.rowLabel(row) + ' entfernen'" tone="rot" x-on:click="removeGpp(k, i)" %}{% icon name="trash" class="h-4 w-4" %}</button>
+    </div>
+</td>

@@ -1,0 +1,11 @@
+<!-- under the main cell of a preferences row: "Gilt für" on a phone, the read-only warning, the row's errors -->
+<span class="mt-0.5 flex items-center gap-1 text-xs sm:hidden"
+    :class="row.condition === 'member' ? 'font-medium text-cerulean-800 dark:text-cerulean-200' : (row.condition === 'not_member' ? 'font-medium text-amber-800 dark:text-amber-200' : 'text-gray-600 dark:text-gray-300')">
+    <template x-if="row.condition !== 'all'">{% icon name="shield" class="h-3 w-3 shrink-0" %}</template><span x-text="audience(k, row)"></span>
+</span>
+<span x-show="row.readonly" class="mt-1 flex items-start gap-1 text-xs text-amber-800 dark:text-amber-200" data-gpp-readonly>
+    {% icon name="lock" class="mt-0.5 h-3 w-3 shrink-0" %}<span x-text="row.warning || 'Mit der GPMC angelegt; hier nicht bearbeitbar.'"></span>
+</span>
+<template x-for="m in rowMessages(k, i)" :key="m">
+    <span class="mt-1 block text-xs text-red-700 dark:text-red-300" role="status" x-text="m"></span>
+</template>

@@ -1,0 +1,379 @@
+<!-- Gruppenrichtlinien (resources/views/modules/ad/gpos.blade.php, partials/gpo-settings.blade.php, partials/gpp/*): list,
+     create, rename/status, delete; links; the settings dialog built from the catalog with the preferences lists; inheritance. -->
+<div x-data="gposPage" x-on:pk95-close="closed($event.detail.name)">
+    {% header title="Gruppenrichtlinien" sub="Einstellungen für Windows-Rechner und Benutzer. Eine Gruppenrichtlinie gilt erst, wenn sie mit der Domäne oder einer OU verknüpft ist." %}
+        <template x-if="loaded && !notReady && editing === null">
+            {% button x-on:click="create()" %}{% icon name="plus" class="h-4 w-4" sw="2.2" %}Gruppenrichtlinie anlegen</button>
+        </template>
+    {% endheader %}
+
+    {% include file="state" %}
+
+    <!-- create / rename / status -->
+    <template x-if="editing !== null">
+        {% modal size="md" close="form" %}<span x-text="editing === 'new' ? 'Gruppenrichtlinie anlegen' : (editingGpo.name || 'Gruppenrichtlinie')"></span>{% modalbody submit="save" %}
+            <div class="mt-2 grid grid-cols-1 gap-4">
+                <div class="flex min-w-0 flex-col">
+                    {% label for="gpo-name" text="Name" required %}
+                    {% text id="gpo-name" model="form.name" field="form.name" maxlength="200" :disabled="!!editingGpo.builtin" class="mt-1 w-full" %}
+                    {% help :text="editingGpo.builtin ? 'Eingebaute Gruppenrichtlinien behalten ihren Namen.' : 'Bis 200 Zeichen, eindeutig.'" %}
+                    {% error field="form.name" %}
+                </div>
+                <template x-if="editing !== 'new'">
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="gpo-status" text="Status" %}
+                        {% select id="gpo-status" model="form.status" field="form.status" class="mt-1" %}
+                            <template x-for="[v, l] in statusOptions" :key="v"><option :value="v" x-text="l" :selected="v === form.status"></option></template>
+                        </select>
+                        {% help text="Ein ausgeschalteter Teil gilt nicht, die Verknüpfungen bleiben." %}
+                        {% error field="form.status" %}
+                    </div>
+                </template>
+            </div>
+        {% modalfoot %}
+        {% endmodal form :save="editing === 'new' ? 'Anlegen' : 'Speichern'" %}
+    </template>
+
+    <!-- links -->
+    <template x-if="linksFor !== null && current">
+        {% modal size="xl" close="links" %}<span x-text="'Verknüpfungen von ' + current.name"></span>{% modalbody %}
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Die Gruppenrichtlinie gilt für Benutzer und Computer in diesen Containern und darunter. Erzwungen setzt sie sich gegen Richtlinien weiter unten und gegen blockierte Vererbung durch. Reihenfolge 1 hat am selben Container Vorrang.</p>
+            <p x-show="!(current.links || []).length" class="mt-4 text-sm text-gray-500 dark:text-gray-400">Noch nicht verknüpft: Die Gruppenrichtlinie gilt nirgends.</p>
+            <template x-if="(current.links || []).length">
+                <ul class="mt-4 divide-y divide-gray-100 rounded-lg border border-gray-200 text-sm dark:divide-gray-700 dark:border-gray-700" data-gpo-links>
+                    <template x-for="link in current.links" :key="link.target_id">
+                        <li class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+                            <span class="min-w-40 flex-1 font-DINPro-bold text-gray-900 dark:text-gray-100" x-text="where(link)"></span>
+                            <span class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+                                {% switch on="link.enabled" label="'Verknüpfung mit ' + where(link) + ' aktiv'" x-on:click="updateLink(link, 'enabled', !link.enabled)" %}Aktiv
+                            </span>
+                            <span class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+                                {% switch on="link.enforced" label="'Verknüpfung mit ' + where(link) + ' erzwungen'" x-on:click="updateLink(link, 'enforced', !link.enforced)" %}Erzwungen
+                            </span>
+                            <span class="flex items-center gap-1">
+                                <span class="w-14 text-xs tabular-nums text-gray-500 dark:text-gray-400" data-tip="Verknüpfungsreihenfolge an diesem Container" x-text="`${link.order} von ${linkCounts[link.target_id] || 1}`"></span>
+                                {% iconbtn title="Vorrang erhöhen" :disabled="link.order <= 1" x-on:click="updateLink(link, 'order', link.order - 1)" %}{% icon name="chevron-down" class="h-4 w-4 rotate-180" %}</button>
+                                {% iconbtn title="Vorrang senken" :disabled="link.order >= (linkCounts[link.target_id] || 1)" x-on:click="updateLink(link, 'order', link.order + 1)" %}{% icon name="chevron-down" class="h-4 w-4" %}</button>
+                                {% iconbtn :title="'Verknüpfung mit ' + where(link) + ' entfernen'" tone="rot" x-on:click="askRemoveLink(link)" %}{% icon name="trash" class="h-4 w-4" %}</button>
+                            </span>
+                        </li>
+                    </template>
+                </ul>
+            </template>
+            <template x-if="linkOptions.length">
+                <div class="mt-4 flex flex-wrap items-end gap-2">
+                    <div class="flex min-w-0 flex-col min-w-60 flex-1">
+                        {% label text="Verknüpfen mit" %}
+                        {% combobox model="linkTarget" label="Verknüpfen mit" options="linkOptions" placeholder="Domäne oder OU wählen" search class="mt-1" %}
+                        {% error field="linkTarget" %}
+                    </div>
+                    {% button size="feld" x-on:click="addLink()" %}{% icon name="link" class="h-4 w-4" %}Verknüpfen</button>
+                </div>
+            </template>
+        {% modalfoot %}
+        {% endmodal %}
+    </template>
+
+    <!-- settings: tabs Computer / Benutzer, built from the catalog, with the preferences lists -->
+    <template x-if="settingsFor !== null">
+        {% modal size="2xl" close="settings" %}<span x-text="'Einstellungen von ' + (settingsGpo.name || '')"></span>{% modalbody submit="saveSettings" %}
+            <!-- tabs and filter stay on top -->
+            <div class="sticky -top-4 z-10 -mx-5 border-b border-gray-200 bg-white px-5 pt-4 pb-3 dark:border-gray-700 dark:bg-gray-800" style="margin-top: -1rem">
+                <div role="tablist" aria-label="Bereiche" class="flex gap-1 overflow-x-auto rounded-lg bg-gray-100 p-1 dark:bg-gray-900/60">
+                    <template x-for="[tab, tabLabel] in [['computer', 'Computer'], ['user', 'Benutzer']]" :key="tab">
+                        <button type="button" role="tab" :id="'gpo-tab-' + tab" aria-controls="gpo-panel" :aria-selected="settingsTab === tab ? 'true' : 'false'"
+                            x-on:click="settingsTab = tab" :data-tab="tab" :data-modal-focus="settingsTab === tab ? '' : null"
+                            class="flex min-h-9 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 max-sm:min-h-11 max-sm:gap-1 max-sm:px-1.5 max-sm:text-[13px]"
+                            :class="settingsTab === tab ? 'bg-white font-DINPro-bold text-gray-900 shadow-xs dark:bg-gray-700 dark:text-white' : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'">
+                            <span x-text="tabLabel"></span>
+                            <span class="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-medium tabular-nums"
+                                :class="tabCount(tab) > 0 ? TONES.blue : 'bg-gray-200 text-gray-600 dark:bg-gray-600 dark:text-gray-200'" data-tab-count><span x-text="tabCount(tab)"></span><span class="sr-only"> konfiguriert</span></span>
+                        </button>
+                    </template>
+                </div>
+                <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <input type="search" x-model.debounce.300ms="settingsSearch" placeholder="Einstellung suchen …" aria-label="Einstellung suchen"
+                        class="min-w-0 flex-1 basis-56 rounded-lg border-gray-300 bg-white py-2 text-sm text-gray-900 focus:border-cerulean-500 focus:ring-cerulean-500 dark:border-gray-700 dark:bg-gray-700 dark:text-gray-100">
+                    <label class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-gray-700 sm:min-h-0 dark:text-gray-300">
+                        <input type="checkbox" x-model="onlyConfigured" role="switch" class="peer sr-only" data-only-configured>
+                        <span class="relative inline-flex h-6 w-11 shrink-0 rounded-md bg-gray-300 transition-colors peer-checked:bg-cerulean-600 peer-focus-visible:ring-2 peer-focus-visible:ring-cerulean-500 peer-focus-visible:ring-offset-2 dark:bg-gray-600 dark:peer-focus-visible:ring-offset-gray-800 after:absolute after:top-[3px] after:left-[3px] after:size-4.5 after:rounded-sm after:bg-white after:transition-transform peer-checked:after:translate-x-5" aria-hidden="true"></span>
+                        Nur konfigurierte
+                    </label>
+                </div>
+            </div>
+
+            <div id="gpo-panel" role="tabpanel" :aria-labelledby="'gpo-tab-' + settingsTab" class="pt-3">
+                <template x-if="showOther">
+                    {% callout title="Weitere Einstellungen" class="mb-3" data-other-settings %}<span x-text="otherText"></span>{% endcallout %}
+                </template>
+
+                <template x-for="g in groups" :key="settingsTab + '|' + g.name + '|' + filterKey">
+                    <section x-data="{ open: groupOpen(g) }" class="mb-3 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700" :data-gpo-group="g.name">
+                        <h3>
+                            <button type="button" x-on:click="open = ! open" :aria-expanded="open.toString()"
+                                class="flex w-full items-center gap-3 bg-gray-50 px-4 py-3 text-left hover:bg-gray-100 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cerulean-500 dark:bg-gray-900/40 dark:hover:bg-gray-900/70">
+                                <span class="min-w-0 flex-1 font-DINPro-bold text-gray-900 dark:text-gray-100" x-text="g.name"></span>
+                                <span class="text-xs" :class="g.configured > 0 ? 'text-cerulean-700 dark:text-cerulean-300' : 'text-gray-500 dark:text-gray-400'" data-group-count x-text="`${g.configured} von ${g.items.length} konfiguriert`"></span>
+                                {% icon name="chevron-down" class="h-4 w-4 shrink-0 text-gray-500 transition-transform dark:text-gray-400" :class="open && 'rotate-180'" %}
+                            </button>
+                        </h3>
+                        <div x-show="open" x-cloak class="divide-y divide-gray-100 border-t border-gray-200 dark:divide-gray-700 dark:border-gray-700">
+                            <template x-for="item in g.visible" :key="item.key">
+                                <div x-data="{ open: hasError(item) }" :data-setting="item.key" class="relative" :class="changed(item) && 'bg-cerulean-50/60 dark:bg-cerulean-900/15'" :data-changed="changed(item) ? '' : null">
+                                    <span x-show="changed(item)" class="absolute inset-y-0 left-0 w-1 bg-cerulean-500" aria-hidden="true"></span>
+                                    <button type="button" x-on:click="open = ! open" :aria-expanded="open.toString()" :aria-controls="'s-' + item.key + '-editor'"
+                                        class="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left hover:bg-gray-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cerulean-500 dark:hover:bg-gray-700/40">
+                                        <span class="min-w-0 flex-1 text-sm text-gray-900 dark:text-gray-100">
+                                            <span x-text="item.label"></span>
+                                            <span x-show="editions(item)" class="ml-1 inline-block rounded bg-gray-100 px-1.5 py-0.5 align-middle text-xs whitespace-nowrap text-gray-700 dark:bg-gray-700 dark:text-gray-200" data-editions data-tip="Wirkt nur auf diesen Windows-Editionen, andere übergehen die Einstellung." x-text="editions(item)"></span>
+                                            <span x-show="changed(item)" class="ml-1 text-xs text-cerulean-700 dark:text-cerulean-300">geändert</span>
+                                            <span x-show="hasError(item)" class="ml-1 text-xs text-red-700 dark:text-red-300">Fehler</span>
+                                        </span>
+                                        <span class="inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium min-w-0 max-w-[45%]" :class="TONES[status(item)[1]]" :data-status="status(item)[1]"><span class="truncate" x-text="status(item)[0]"></span></span>
+                                        {% icon name="chevron-down" class="h-4 w-4 shrink-0 text-gray-400 transition-transform" :class="open && 'rotate-180'" %}
+                                    </button>
+                                    <div :id="'s-' + item.key + '-editor'" x-show="open" x-cloak class="px-4 pb-4">
+                                        <p x-show="helpOf(item) !== ''" class="mb-2 text-xs text-gray-500 dark:text-gray-400" x-text="helpOf(item)"></p>
+                                        <template x-if="item.type === 'bool'">
+                                            <fieldset>
+                                                <legend class="sr-only" x-text="item.label"></legend>
+                                                <div class="inline-flex rounded-lg border border-gray-300 bg-white p-0.5 max-sm:flex max-sm:w-full dark:border-gray-600 dark:bg-gray-800" data-segments>
+                                                    <label class="cursor-pointer max-sm:flex-1">
+                                                        <input type="radio" class="peer sr-only" :name="'s-' + item.key" value="" x-model="settings[item.key]">
+                                                        <span class="peer-checked:bg-gray-200 peer-checked:text-gray-900 dark:peer-checked:bg-gray-600 dark:peer-checked:text-white flex min-h-9 items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-center text-sm text-gray-600 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-cerulean-500 max-sm:min-h-11 max-sm:px-2 max-sm:text-xs dark:text-gray-300">Nicht konfiguriert</span>
+                                                    </label>
+                                                    <label class="cursor-pointer max-sm:flex-1">
+                                                        <input type="radio" class="peer sr-only" :name="'s-' + item.key" value="1" x-model="settings[item.key]">
+                                                        <span class="peer-checked:bg-green-600 peer-checked:text-white flex min-h-9 items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-center text-sm text-gray-600 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-cerulean-500 max-sm:min-h-11 max-sm:px-2 max-sm:text-xs dark:text-gray-300">Aktiviert</span>
+                                                    </label>
+                                                    <label class="cursor-pointer max-sm:flex-1">
+                                                        <input type="radio" class="peer sr-only" :name="'s-' + item.key" value="0" x-model="settings[item.key]">
+                                                        <span class="peer-checked:bg-red-600 peer-checked:text-white flex min-h-9 items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-center text-sm text-gray-600 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-cerulean-500 max-sm:min-h-11 max-sm:px-2 max-sm:text-xs dark:text-gray-300">Deaktiviert</span>
+                                                    </label>
+                                                </div>
+                                            </fieldset>
+                                        </template>
+                                        <template x-if="item.type === 'enum'">
+                                            <div>
+                                                {% select :id="'s-' + item.key" model="settings[item.key]" :field="'settings.' + item.key" :aria-label="item.label" %}
+                                                    <option value="">Nicht konfiguriert</option>
+                                                    <template x-for="o in (item.options || [])" :key="String(o.value)"><option :value="String(o.value)" x-text="optionLabel(o)" :selected="String(o.value) === String(settings[item.key])"></option></template>
+                                                </select>
+                                                <p x-show="chosenEditions(item)" class="mt-1 text-xs text-gray-500 dark:text-gray-400" data-option-editions x-text="`Dieser Wert wirkt nicht auf allen Windows-Editionen (${chosenEditions(item)}); die anderen übergehen ihn.`"></p>
+                                            </div>
+                                        </template>
+                                        <template x-if="item.type === 'int'">
+                                            <div class="flex items-center gap-2">
+                                                {% text :id="'s-' + item.key" type="number" :min="item.min ?? null" :max="item.max ?? null" model="settings[item.key]" :field="'settings.' + item.key" placeholder="Nicht konfiguriert" :aria-label="item.label" class="w-40 tabular-nums" %}
+                                                <span x-show="item.unit" class="text-sm text-gray-600 dark:text-gray-300" x-text="item.unit"></span>
+                                            </div>
+                                        </template>
+                                        <template x-if="item.type === 'text'">
+                                            {% textarea :id="'s-' + item.key" rows="4" :maxlength="item.max ?? null" model="settings[item.key]" :field="'settings.' + item.key" placeholder="Nicht konfiguriert" :aria-label="item.label" %}
+                                        </template>
+                                        <template x-if="item.type === 'scripts'">
+                                            <div class="flex flex-col gap-2">
+                                                <template x-for="(script, si) in (settings[item.key] || [])" :key="si">
+                                                    <div class="grid grid-cols-[1fr_auto] gap-2 sm:grid-cols-[2fr_1fr_auto]">
+                                                        <div>
+                                                            {% text model="script.path" :field="'settings.' + item.key + '.' + si + '.path'" placeholder="logon.bat" :aria-label="'Skript ' + (si + 1)" class="w-full font-mono text-sm" %}
+                                                            {% error :field="'settings.' + item.key + '.' + si + '.path'" %}
+                                                        </div>
+                                                        <div class="max-sm:col-start-1 max-sm:row-start-2">
+                                                            {% text model="script.parameters" :field="'settings.' + item.key + '.' + si + '.parameters'" placeholder="Parameter" :aria-label="'Parameter für Skript ' + (si + 1)" maxlength="260" class="w-full font-mono text-sm" %}
+                                                            {% error :field="'settings.' + item.key + '.' + si + '.parameters'" %}
+                                                        </div>
+                                                        {% iconbtn :title="'Skript ' + (si + 1) + ' entfernen'" tone="rot" x-on:click="removeScript(item.key, si)" class="mt-0.5" %}{% icon name="trash" class="h-4 w-4" %}</button>
+                                                    </div>
+                                                </template>
+                                                <div>{% button size="sm" color="gray" x-on:click="addScript(item.key)" %}{% icon name="plus" class="h-3.5 w-3.5" sw="2.2" %}Skript hinzufügen</button></div>
+                                            </div>
+                                        </template>
+                                        <template x-if="item.type === 'string'">
+                                            {% text :id="'s-' + item.key" :maxlength="item.max ?? null" :pattern="item.pattern ?? null" model="settings[item.key]" :field="'settings.' + item.key" placeholder="Nicht konfiguriert" :aria-label="item.label" class="w-full" %}
+                                        </template>
+                                        {% error :field="'settings.' + item.key" %}
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </section>
+                </template>
+
+                <!-- the preferences lists of this tab after the catalog groups, like the GPMC: configuration → preferences -->
+                <template x-if="visibleKinds.length">
+                    <div class="mt-5 mb-2 flex items-center gap-2 text-xs font-DINPro-bold uppercase tracking-wide text-gray-500 dark:text-gray-400" data-gpp-heading>
+                        <span x-text="'Einstellungen (' + gppArea + ')'"></span><span class="h-px flex-1 bg-gray-200 dark:bg-gray-700" aria-hidden="true"></span>
+                    </div>
+                </template>
+                <template x-for="k in visibleKinds" :key="k.key + '|' + filterKey">
+                    <section x-data="{ open: sectionOpen(k) }" class="mb-3 overflow-hidden rounded-lg border border-cerulean-200 dark:border-cerulean-800" :data-gpo-group="k.title" :data-gpp-section="k.key">
+                        <h3>
+                            <button type="button" x-on:click="open = ! open" :aria-expanded="open.toString()"
+                                class="flex w-full items-center gap-3 bg-cerulean-50/60 px-4 py-3 text-left hover:bg-cerulean-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cerulean-500 dark:bg-cerulean-900/15 dark:hover:bg-cerulean-900/25">
+                                <span class="min-w-0 flex-1 font-DINPro-bold text-gray-900 dark:text-gray-100" x-text="k.title"></span>
+                                <span class="text-xs" :class="gppSupported[k.key] && gpp[k.key].length > 0 ? 'text-cerulean-700 dark:text-cerulean-300' : 'text-gray-500 dark:text-gray-400'" data-group-count x-text="sectionCount(k)"></span>
+                                {% icon name="chevron-down" class="h-4 w-4 shrink-0 text-gray-500 transition-transform dark:text-gray-400" :class="open && 'rotate-180'" %}
+                            </button>
+                        </h3>
+                        <div x-show="open" x-cloak class="border-t border-cerulean-200 p-4 dark:border-cerulean-800">
+                            <template x-if="!gppSupported[k.key]">
+                                <p class="rounded-lg border border-dashed border-gray-300 px-4 py-8 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400" data-gpp-unsupported x-text="`${k.title} per Gruppenrichtlinie gibt es ab PK95 AD ${k.since}.`"></p>
+                            </template>
+                            <template x-if="gppSupported[k.key]">
+                                <div :data-gpp="k.key">
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <p class="flex items-center gap-1.5 text-sm text-gray-600 dark:text-gray-300">
+                                            <span x-text="k.intro"></span>
+                                            <template x-if="k.hint">
+                                                <span tabindex="0" role="img" :aria-label="k.hint" :data-tip="k.hint" data-gpp-hint
+                                                    class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-cerulean-600 hover:bg-cerulean-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 dark:text-cerulean-400 dark:hover:bg-cerulean-900/30">{% icon name="info" class="h-4 w-4" %}</span>
+                                            </template>
+                                        </p>
+                                        <span class="text-xs text-gray-500 dark:text-gray-400" x-text="`${gpp[k.key].length} von ${k.max}`"></span>
+                                    </div>
+                                    {% error :field="'gpp.' + k.key" class="mt-2" %}
+                                    <template x-if="gpp[k.key].length">
+                                        <div class="mt-3 overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
+                                            <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100" data-gpp-table>
+                                                <thead class="border-b border-gray-200 bg-gray-50 text-xs uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-400">
+                                                    <tr>
+                                                        <template x-for="(col, c) in k.columns" :key="c">
+                                                            <th :class="('px-2 py-2 sm:px-3 ' + col[1]).trim()"><span :class="c === 0 && 'max-sm:sr-only'" x-text="col[0]"></span></th>
+                                                        </template>
+                                                        <th class="px-2 py-2 sm:px-3"><span class="sr-only">Bearbeiten</span></th>
+                                                    </tr>
+                                                </thead>
+                                                {% include file="gpp_rows" %}
+                                            </table>
+                                        </div>
+                                    </template>
+                                    <template x-if="!gpp[k.key].length">
+                                        <p class="mt-3 rounded-lg border border-dashed border-gray-300 px-4 py-6 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400" x-text="k.emptyText"></p>
+                                    </template>
+                                    <template x-if="editIndex(k) !== null && gpp[k.key][editIndex(k)]">
+                                        <div x-data="{ get e() { return editIndex(k) }, get current() { return gpp[k.key][editIndex(k)] } }"
+                                            class="mt-3 rounded-lg border border-cerulean-200 bg-cerulean-50/40 p-4 dark:border-cerulean-800 dark:bg-cerulean-900/10" data-gpp-editor
+                                            x-init="$nextTick(() => $el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))">
+                                            <div class="mb-3 text-sm font-DINPro-bold text-gray-800 dark:text-gray-100" x-text="current.uid === '' ? k.newTitle : k.editorTitle(current)"></div>
+                                            {% include file="gpp_fields" %}
+                                            <div class="mt-3 flex justify-end">
+                                                {% button size="sm" color="gray" x-on:click="gppEditing = null" class="max-sm:min-h-11" %}Fertig</button>
+                                            </div>
+                                        </div>
+                                    </template>
+                                    <div class="mt-3">
+                                        {% button size="sm" color="gray" x-on:click="addGpp(k)" :disabled="gpp[k.key].length >= k.max" class="max-sm:min-h-11" %}{% icon name="plus" class="h-3.5 w-3.5" sw="2.2" %}<span x-text="k.addLabel"></span></button>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </section>
+                </template>
+
+                <p x-show="catalog.length === 0 && settingsTab !== 'user'" class="text-sm text-gray-500 dark:text-gray-400">PK95 AD hat keinen Einstellungskatalog geliefert.</p>
+                <p x-show="!(catalog.length === 0 && settingsTab !== 'user') && shown === 0" class="rounded-lg border border-dashed border-gray-300 px-4 py-8 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400" data-settings-empty
+                    x-text="filtering ? 'Keine Einstellung passt zum Filter.' : 'In diesem Bereich gibt es keine Einstellungen.'"></p>
+            </div>
+        {% modalfoot %}
+            {% modalactions %}
+                <span class="text-sm" :class="changes > 0 ? 'font-DINPro-bold text-cerulean-700 dark:text-cerulean-300' : 'text-gray-500 max-sm:hidden dark:text-gray-400'" data-change-count aria-live="polite"
+                    x-text="changes === 0 ? 'Keine Änderungen' : (changes === 1 ? '1 Änderung' : changes + ' Änderungen')"></span>
+                <template x-if="changes > 0">
+                    {% button color="gray" x-on:click="discardSettings()" class="max-sm:min-h-11" %}Verwerfen</button>
+                </template>
+            {% endmodalactions %}
+        {% endmodal form save="Speichern" %}
+    </template>
+
+    <template x-if="loaded && !notReady">
+        <div>
+            <template x-if="!gpos.length && !loadError">
+                {% empty message="'Noch keine Gruppenrichtlinien.'" %}
+            </template>
+            <template x-if="gpos.length">
+                <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 relative m-3 overflow-x-auto">
+                    <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100" data-gpos>
+                        <thead class="border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                            <tr><th class="px-4 py-3">Name</th><th class="px-4 py-3">Verknüpft mit</th><th class="hidden px-4 py-3 lg:table-cell">Geändert</th>
+                                <th class="px-4 py-3"><span class="sr-only">Aktionen</span></th></tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                            <template x-for="gpo in gpos" :key="gpo.id">
+                                <tr>
+                                    <td class="min-w-48 px-4 py-3 align-top">
+                                        <button type="button" x-on:click="openSettings(gpo.id)" class="text-left font-DINPro-bold text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="gpo.name"></button>
+                                        <span class="mt-1 flex flex-wrap gap-1">
+                                            <span x-show="gpo.builtin" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-violet-100 text-violet-800 dark:bg-violet-900/70 dark:text-violet-100">Built-in</span>
+                                            <template x-for="p in prefCounts(gpo)" :key="p.key">
+                                                <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-cerulean-100 text-cerulean-800 dark:bg-cerulean-900 dark:text-cerulean-100" :data-gpp-count="p.key" x-text="p.text"></span>
+                                            </template>
+                                            <span x-show="gpo.status !== 'enabled'" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200" x-text="STATUS[gpo.status] || gpo.status"></span>
+                                            <span x-show="gpo.sysvol_ok === false" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100" data-tip="Der Ordner in SYSVOL fehlt oder hat eine andere Version als das Verzeichnis. Die Datenbankprüfung auf der Seite Domäne hilft.">SYSVOL prüfen</span>
+                                        </span>
+                                        <span class="mt-1 block font-mono text-[11px] text-gray-500 dark:text-gray-400" x-text="gpo.guid"></span>
+                                    </td>
+                                    <td class="min-w-40 px-4 py-3 align-top">
+                                        <template x-for="link in (gpo.links || [])" :key="link.target_id">
+                                            <span class="mr-1 mb-1 inline-flex items-center gap-1 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-800 dark:bg-gray-700 dark:text-gray-100" :class="!link.enabled && 'opacity-60 line-through'">
+                                                <span x-text="link.target_path !== '' ? link.target_path : link.target_name"></span>
+                                                <span x-show="link.enforced" class="font-DINPro-bold text-amber-700 dark:text-amber-300" data-tip="Erzwungen" aria-hidden="true">!</span><span x-show="link.enforced" class="sr-only">erzwungen</span>
+                                                <span x-show="!link.enabled" class="sr-only">(deaktiviert)</span>
+                                            </span>
+                                        </template>
+                                        <span x-show="!(gpo.links || []).length" class="text-xs text-gray-500 dark:text-gray-400">nicht verknüpft</span>
+                                    </td>
+                                    <td class="hidden whitespace-nowrap px-4 py-3 align-top tabular-nums text-gray-700 lg:table-cell dark:text-gray-300" x-text="when(gpo.changed_at)"></td>
+                                    <td class="px-4 py-3 align-top">
+                                        <div class="flex justify-end gap-1">
+                                            {% iconbtn title="Einstellungen" x-on:click="openSettings(gpo.id)" %}{% icon name="cog" class="h-4 w-4" %}</button>
+                                            {% iconbtn title="Verknüpfungen" x-on:click="links(gpo.id)" %}{% icon name="link" class="h-4 w-4" %}</button>
+                                            {% iconbtn title="Name und Status" x-on:click="edit(gpo.id)" %}{% icon name="pencil" class="h-4 w-4" %}</button>
+                                            <template x-if="!gpo.builtin">
+                                                {% iconbtn :title="gpo.name + ' löschen'" tone="rot" x-on:click="askDelete(gpo)" %}{% icon name="trash" class="h-4 w-4" %}</button>
+                                            </template>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </template>
+
+            <!-- inheritance -->
+            <template x-if="targetOptions.length">
+                <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 p-5 m-3" data-gpo-inheritance>
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                            <div class="font-DINPro-bold text-gray-900 dark:text-gray-100">Vererbung</div>
+                            <p class="mt-1 max-w-3xl text-sm text-gray-500 dark:text-gray-400">Welche Gruppenrichtlinien für Objekte in einem Container gelten, in dieser Reihenfolge. Nummer 1 setzt sich durch.</p>
+                        </div>
+                        {% combobox model="target" label="Container" options="targetOptions" search class="w-full sm:w-64" %}
+                    </div>
+                    <template x-if="targetNode && targetNode.type === 'ou'">
+                        <div class="mt-4 flex items-center gap-3 text-sm text-gray-700 dark:text-gray-300">
+                            {% switch on="targetNode.block_inheritance" label="'Vererbung blockieren'" x-on:click="blockInheritance()" %}
+                            <span>Vererbung blockieren <span class="block text-xs text-gray-500 dark:text-gray-400">Gruppenrichtlinien von oben gelten hier nur, wenn sie erzwungen sind.</span></span>
+                        </div>
+                    </template>
+                    <p x-show="!((inheritance || {}).items || []).length" class="mt-4 text-sm text-gray-500 dark:text-gray-400">Hier gilt keine Gruppenrichtlinie.</p>
+                    <template x-if="((inheritance || {}).items || []).length">
+                        <ol class="mt-4 divide-y divide-gray-100 rounded-lg border border-gray-200 text-sm dark:divide-gray-700 dark:border-gray-700">
+                            <template x-for="item in inheritance.items" :key="item.precedence">
+                                <li class="flex items-start gap-3 px-4 py-2">
+                                    <span class="w-6 shrink-0 text-right tabular-nums text-gray-500 dark:text-gray-400" x-text="item.precedence"></span>
+                                    <span class="min-w-0 flex-1">
+                                        <span class="font-DINPro-bold text-gray-900 dark:text-gray-100" x-text="item.name"></span>
+                                        <span x-show="item.enforced" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium ml-1 bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100">Erzwungen</span>
+                                        <span class="block text-xs text-gray-500 dark:text-gray-400" x-text="'verknüpft mit ' + item.from_name"></span>
+                                    </span>
+                                </li>
+                            </template>
+                        </ol>
+                    </template>
+                </div>
+            </template>
+        </div>
+    </template>
+</div>

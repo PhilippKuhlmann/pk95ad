@@ -1,0 +1,7 @@
+<!-- "Gilt für" of a preferences row as a table cell (partials/gpp/audience.blade.php) -->
+<td class="hidden px-2 py-2 sm:px-3 align-top sm:table-cell" data-audience>
+    <span class="inline-flex items-center gap-1 text-sm"
+        :class="row.condition === 'member' ? 'font-medium text-cerulean-800 dark:text-cerulean-200' : (row.condition === 'not_member' ? 'font-medium text-amber-800 dark:text-amber-200' : 'text-gray-700 dark:text-gray-300')">
+        <template x-if="row.condition !== 'all'">{% icon name="shield" class="h-3.5 w-3.5 shrink-0" %}</template><span x-text="audience(k, row)"></span>
+    </span>
+</td>
