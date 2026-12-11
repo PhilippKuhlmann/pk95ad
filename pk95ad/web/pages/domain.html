@@ -1,0 +1,272 @@
+<!-- Domäne (resources/views/modules/ad/domain.blade.php): the setup wizard while the domain is not set up, afterwards
+     overview, services, the clock and its NTP reference servers, password policy, DNS forwarder and database check. -->
+<div x-data="domainPage">
+    {% header title="Domäne" :sub="sub" %}{% endheader %}
+
+    <template x-if="loadError">
+        {% callout title="PK95 AD antwortet nicht" tone="gelb" class="m-3" %}<span x-text="loadError"></span>{% endcallout %}
+    </template>
+
+    <!-- the setup wizard -->
+    <template x-if="!loadError && setup && state !== 'ready'">
+        <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 p-5 m-3 max-w-3xl" data-setup>
+            <div class="text-lg font-CoconPro text-gray-900 dark:text-gray-100">Domäne einrichten</div>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                PK95 AD wird zum ersten Domänencontroller einer neuen Active-Directory-Domäne. Windows-Rechner treten ihr später bei.
+            </p>
+
+            <template x-if="state === 'provisioning'">
+                <div class="mt-4 flex items-center gap-2 text-sm text-cerulean-700 dark:text-cerulean-300" data-setup-running>
+                    <span class="h-2 w-2 animate-pulse rounded-full bg-cerulean-500"></span>Die Domäne wird eingerichtet (etwa 30 bis 90 Sekunden) …
+                </div>
+            </template>
+            <template x-if="state === 'failed'">
+                {% callout title="Die Einrichtung ist fehlgeschlagen" tone="gelb" class="mt-4" data-setup-failed %}
+                    <span x-text="setup.error || 'Ohne Fehlermeldung.'"></span> Prüfe die Angaben und starte die Einrichtung erneut, die halbe Einrichtung wird vorher entfernt.
+                {% endcallout %}
+            </template>
+
+            <template x-if="state !== 'provisioning'">
+                <form x-data="secretFields" x-on:submit.prevent="startSetup(secrets())" class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2" novalidate>
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="ad-realm" text="Domäne (Realm)" %}
+                        {% text id="ad-realm" model="setupForm.realm" field="setupForm.realm" x-on:blur="realmChanged()" placeholder="ad.example.com" class="mt-1 w-full font-mono" %}
+                        {% help text="Eine Subdomain einer eigenen Domain, z. B. ad.example.com. Nicht .local." %}
+                        {% error field="setupForm.realm" %}
+                    </div>
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="ad-netbios" text="NetBIOS-Name" %}
+                        {% text id="ad-netbios" model="setupForm.netbios_domain" field="setupForm.netbios_domain" placeholder="EXAMPLE" class="mt-1 w-full font-mono uppercase" %}
+                        {% help text="Kurzname der Domäne, bis 15 Zeichen, anders als der DC-Name." %}
+                        {% error field="setupForm.netbios_domain" %}
+                    </div>
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="ad-host" text="Name des Domänencontrollers" %}
+                        {% text id="ad-host" model="setupForm.hostname" field="setupForm.hostname" class="mt-1 w-full font-mono" %}
+                        {% help text="Der DC heißt dann &lt;Name&gt;.&lt;Domäne&gt;." %}
+                        {% error field="setupForm.hostname" %}
+                    </div>
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="ad-ip" text="IP-Adresse des DC" %}
+                        {% select id="ad-ip" model="setupForm.host_ip" field="setupForm.host_ip" class="mt-1" %}
+                            <template x-for="ip in ((setup.defaults || {}).host_ips || [])" :key="ip">
+                                <option :value="ip" x-text="ip" :selected="ip === setupForm.host_ip"></option>
+                            </template>
+                        </select>
+                        {% error field="setupForm.host_ip" %}
+                    </div>
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="ad-fwd" text="DNS-Weiterleitung für alles außerhalb der AD" %}
+                        {% text id="ad-fwd" model="setupForm.dns_forwarder" field="setupForm.dns_forwarder" class="mt-1 w-full font-mono" %}
+                        {% help text="127.0.0.1 = PK95 DNS auf diesem LXC." %}
+                        {% error field="setupForm.dns_forwarder" %}
+                    </div>
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="ad-pw" text="Kennwort für Administrator" %}
+                        {% text id="ad-pw" type="password" data-secret="admin_password" autocomplete="new-password" field="setupForm.admin_password" class="mt-1 w-full" %}
+                        {% help text="8 bis 127 Zeichen, drei von: Groß, klein, Ziffer, Sonderzeichen. PK95 AD speichert es nicht." %}
+                        {% error field="setupForm.admin_password" %}
+                    </div>
+                    <div class="sm:col-span-2 flex justify-end">
+                        {% button type="submit" :disabled="saving" %}<span x-text="state === 'failed' ? 'Erneut einrichten' : 'Domäne einrichten'"></span></button>
+                    </div>
+                </form>
+            </template>
+
+            <template x-if="(setup.log || []).length">
+                <details class="mt-4" :open="state === 'provisioning'">
+                    <summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300">Protokoll der Einrichtung</summary>
+                    <pre class="mt-2 max-h-72 overflow-auto rounded-lg bg-gray-900 p-3 text-xs text-gray-100" data-setup-log x-text="(setup.log || []).join('\n')"></pre>
+                </details>
+            </template>
+        </div>
+    </template>
+
+    <!-- the domain -->
+    <template x-if="!loadError && state === 'ready' && domain">
+        <div>
+            <div class="m-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+                <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800">
+                    <div class="text-xs text-gray-500 dark:text-gray-400">Domäne</div>
+                    <div class="text-sm text-gray-900 dark:text-gray-100 font-mono" x-text="domain.realm"></div>
+                    <div class="text-xs text-gray-500 dark:text-gray-400 mt-1" x-text="`Kerberos ${domain.kerberos_realm} · NetBIOS ${domain.netbios_domain}`"></div>
+                </div>
+                <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800">
+                    <div class="text-xs text-gray-500 dark:text-gray-400">Domänencontroller</div>
+                    <div class="text-sm text-gray-900 dark:text-gray-100 font-mono" x-text="(domain.dc || {}).fqdn || ''"></div>
+                    <div class="text-xs text-gray-500 dark:text-gray-400 mt-1" x-text="`${(domain.dc || {}).ip || ''} · ${domain.samba_version || ''}`"></div>
+                </div>
+                <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800">
+                    <div class="text-xs text-gray-500 dark:text-gray-400">Funktionsebene</div>
+                    <div class="text-sm text-gray-900 dark:text-gray-100" x-text="`Domäne ${domain.domain_level || '–'} · Gesamtstruktur ${domain.forest_level || '–'}`"></div>
+                </div>
+                <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800">
+                    <div class="text-xs text-gray-500 dark:text-gray-400">Objekte</div>
+                    <div class="text-sm text-gray-900 dark:text-gray-100" x-text="`${(domain.counts || {}).users || 0} Benutzer · ${(domain.counts || {}).groups || 0} Gruppen · ${(domain.counts || {}).computers || 0} Computer`"></div>
+                    <div class="text-xs text-gray-500 dark:text-gray-400 mt-1" x-text="`${(domain.counts || {}).ous || 0} OUs · ${(domain.counts || {}).gpos || 0} Gruppenrichtlinien`"></div>
+                </div>
+            </div>
+
+            <!-- signed NTP for the members: never blocks Samba, but without it Windows clients drift and Kerberos fails -->
+            <template x-if="ntp.available === false">
+                {% callout title="Zeitdienst (NTP) nicht verfügbar" tone="gelb" class="m-3" data-ntp-warning %}
+                    <span x-text="ntp.message || 'PK95 AD kann die Zeit nicht an die Domänenmitglieder verteilen.'"></span>
+                    Windows-Rechner der Domäne holen ihre Zeit vom Domänencontroller; ohne NTP laufen ihre Uhren auseinander und die Anmeldung (Kerberos) scheitert ab fünf Minuten Abweichung.
+                {% endcallout %}
+            </template>
+
+            <!-- Unix IDs: the unprivileged LXC only has 0–65535 -->
+            <template x-if="idmap && idmap.ok === false">
+                {% callout title="Unix-IDs der Domäne" tone="gelb" class="m-3" data-idmap-warning %}
+                    <span x-text="idmap.message || 'Samba vergibt Unix-IDs außerhalb des Bereichs, den der LXC kennt.'"></span>
+                    <span x-show="(idmap.xid_range || []).length === 2" class="mt-1 block text-xs"
+                        x-text="`Bereich ${num((idmap.xid_range || [])[0])} bis ${num((idmap.xid_range || [])[1])}, vergeben ${num(idmap.allocated)}, nächste ID ${num(idmap.next_xid)}.`"></span>
+                {% endcallout %}
+            </template>
+
+            <template x-if="status">
+                <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 p-5 m-3" data-status>
+                    <div class="font-DINPro-bold text-gray-900 dark:text-gray-100">Dienste</div>
+                    <div class="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                        <span>Samba: <span class="font-medium" :class="((status.samba || {}).state || '') === 'running' ? 'text-green-700 dark:text-green-300' : 'text-rose-700 dark:text-rose-300'" x-text="sambaState"></span></span>
+                        <template x-for="[key, name] in [['ldap', 'LDAP'], ['kerberos', 'Kerberos'], ['smb', 'SMB'], ['dns', 'DNS']]" :key="key">
+                            <span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full" :class="service(key) ? 'bg-green-500' : 'bg-rose-500'"></span><span x-text="name"></span></span>
+                        </template>
+                        <span class="inline-flex items-center gap-1.5" :data-tip="ntpTip || null"><span class="h-2 w-2 rounded-full" :class="ntpDot"></span><span x-text="'Zeit (NTP)' + (ntp.available === false ? ': nicht verfügbar' : '')"></span></span>
+                    </div>
+                    <p x-show="((status.samba || {}).last_exit || '') !== ''" class="mt-2 text-xs text-rose-700 dark:text-rose-300" x-text="'Zuletzt beendet: ' + ((status.samba || {}).last_exit || '')"></p>
+                </div>
+            </template>
+
+            <!-- the clock of the DC and its NTP reference servers -->
+            <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 p-5 m-3" data-ad-time-section>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="font-DINPro-bold text-gray-900 dark:text-gray-100">Uhrzeit</div>
+                    {% button size="sm" color="gray" x-on:click="refreshTime()" :disabled="busy" %}{% icon name="refresh" class="h-4 w-4" sw="2" :class="busy && 'animate-spin'" %}Aktualisieren</button>
+                </div>
+                <template x-if="timeError">
+                    <p class="mt-1 text-sm text-amber-800 dark:text-amber-300" x-text="timeError"></p>
+                </template>
+                <template x-if="!timeError && time">
+                    <div>
+                        <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-[auto_1fr] md:items-center">
+                            <time class="block text-4xl font-DINPro-bold text-gray-900 sm:text-5xl dark:text-gray-100 tabular-nums" data-ad-clock x-text="clock"></time>
+                            <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800" :data-time-status="time.status">
+                                <div class="flex items-center gap-2 text-sm font-medium" :class="timeToneText">
+                                    <span class="h-2.5 w-2.5 shrink-0 rounded-full" :class="timeDot"></span>
+                                    <span x-text="timeLine"></span>
+                                </div>
+                                <p x-show="time.message" class="mt-1 text-sm" :class="timeToneText" data-time-message x-text="time.message"></p>
+                                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400" x-text="timeDetails"></p>
+                            </div>
+                        </div>
+
+                        <template x-if="(time.sources || []).length">
+                            <div class="mt-4 overflow-x-auto">
+                                <table class="w-full text-left text-sm" data-time-sources>
+                                    <thead class="border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                                        <tr><th class="px-2 py-2">Quelle</th><th class="hidden px-2 py-2 sm:table-cell">Stratum</th><th class="px-2 py-2">Erreichbar</th><th class="px-2 py-2">Abweichung</th><th class="hidden px-2 py-2 sm:table-cell">Letzte Antwort</th></tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                                        <template x-for="src in time.sources" :key="(src.address || '') + (src.name || '')">
+                                            <tr :class="src.selected && 'bg-cerulean-50/60 dark:bg-cerulean-900/15'" :data-selected="src.selected ? '' : null">
+                                                <td class="px-2 py-2 align-top">
+                                                    <span class="font-medium text-gray-900 dark:text-gray-100" x-text="src.name || src.address || '–'"></span>
+                                                    <span x-show="src.selected" class="ml-1 rounded bg-cerulean-100 px-1.5 py-0.5 text-xs text-cerulean-800 dark:bg-cerulean-900/60 dark:text-cerulean-200">ausgewählt</span>
+                                                    <span x-show="src.name && src.address && src.name !== src.address" class="block font-mono text-xs text-gray-500 dark:text-gray-400" x-text="src.address"></span>
+                                                </td>
+                                                <td class="hidden px-2 py-2 align-top tabular-nums sm:table-cell" x-text="src.stratum ?? '–'"></td>
+                                                <td class="px-2 py-2 align-top">
+                                                    <span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full" :class="src.reachable ? 'bg-green-500' : 'bg-rose-500'"></span><span x-text="src.reachable ? 'ja' : 'nein'"></span></span>
+                                                </td>
+                                                <td class="px-2 py-2 align-top tabular-nums" x-text="typeof src.offset_ms === 'number' ? AdTime.signed(src.offset_ms) : '–'"></td>
+                                                <td class="hidden px-2 py-2 align-top text-gray-600 sm:table-cell dark:text-gray-300" x-text="typeof src.last_rx_s === 'number' ? 'vor ' + AdTime.ago(src.last_rx_s) : '–'"></td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+
+                        <!-- the reference servers, up to five rows -->
+                        <form x-on:submit.prevent="saveServers()" class="mt-4" data-time-servers novalidate>
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="text-sm font-medium text-gray-900 dark:text-gray-100">Zeitserver (Referenz)</div>
+                            </div>
+                            <div class="mt-2 space-y-2">
+                                <template x-for="(server, i) in servers" :key="i">
+                                    <div>
+                                        <div class="flex gap-2">
+                                            {% text model="servers[i]" :field="'servers.' + i" placeholder="de.pool.ntp.org" :aria-label="'Zeitserver ' + (i + 1)" class="min-w-0 flex-1 font-mono text-sm" %}
+                                            {% button color="gray" x-on:click="removeServer(i)" :aria-label="'Zeitserver ' + (i + 1) + ' entfernen'" %}{% icon name="trash" class="h-4 w-4" %}</button>
+                                        </div>
+                                        {% error :field="'servers.' + i" class="mt-1" %}
+                                    </div>
+                                </template>
+                                <p x-show="servers.length === 0" class="text-sm text-gray-600 dark:text-gray-300" data-no-servers>Keine Referenz: PK95 AD misst die Abweichung dann nicht.</p>
+                                {% error field="servers" %}
+                            </div>
+                            <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+                                {% button color="gray" size="sm" x-on:click="addServer()" :disabled="servers.length >= MAX_SERVERS" %}{% icon name="plus" class="h-4 w-4" sw="2" %}Server hinzufügen</button>
+                                {% button type="submit" %}Speichern</button>
+                            </div>
+                            <p class="mt-3 flex gap-2 text-xs text-gray-500 dark:text-gray-400" data-time-help>
+                                {% icon name="info" class="mt-0.5 h-3.5 w-3.5 shrink-0" %}<span x-text="AdTime.HELP + ' Bis zu ' + MAX_SERVERS + ' Hostnamen oder IP-Adressen.'"></span>
+                            </p>
+                        </form>
+                    </div>
+                </template>
+            </div>
+
+            <div class="m-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+                <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 p-5">
+                    <form x-on:submit.prevent="savePolicy()" novalidate>
+                        <div class="font-DINPro-bold text-gray-900 dark:text-gray-100">Kennwortrichtlinie</div>
+                        <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <template x-for="[key, name, hint] in POLICY" :key="key">
+                                <div class="flex min-w-0 flex-col">
+                                    <div class="flex min-h-5 items-center justify-between gap-2"><label class="block font-medium text-sm text-gray-900 dark:text-gray-100" :for="'pol-' + key" x-text="name"></label></div>
+                                    {% text type="number" min="0" :id="'pol-' + key" model="policy[key]" :field="'policy.' + key" class="mt-1 w-full" %}
+                                    {% help :text="hint" %}
+                                    {% error :field="'policy.' + key" %}
+                                </div>
+                            </template>
+                        </div>
+                        {% checkbox model="policy.complexity" label="Komplexe Kennwörter verlangen" %}
+                        <div class="mt-3 flex justify-end">{% button type="submit" %}Speichern</button></div>
+                    </form>
+                </div>
+                <div class="space-y-3">
+                    <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 p-5">
+                        <form x-on:submit.prevent="saveForwarder()" class="flex flex-wrap items-end gap-2" novalidate>
+                            <div class="flex min-w-0 flex-col min-w-0 flex-1">
+                                {% label for="ad-forwarder" text="DNS-Weiterleitung der AD (Namen außerhalb der Domäne)" %}
+                                {% text id="ad-forwarder" model="forwarder" field="dns_forwarder" class="mt-1 w-full font-mono" %}
+                                {% error field="dns_forwarder" %}
+                            </div>
+                            {% button type="submit" class="mb-6" %}Speichern</button>
+                        </form>
+                    </div>
+                    <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 p-5" data-dbcheck>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="font-DINPro-bold text-gray-900 dark:text-gray-100">Datenbankprüfung</div>
+                            <div class="flex gap-2">
+                                {% button size="sm" color="gray" x-on:click="runDbcheck(false)" :disabled="(dbcheck || {}).running" %}Prüfen</button>
+                                {% button size="sm" color="gray" x-on:click="runDbcheck(true)" :disabled="(dbcheck || {}).running" %}Prüfen und reparieren</button>
+                            </div>
+                        </div>
+                        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300" x-text="dbcheckText"></p>
+                        <template x-if="((dbcheck || {}).output || '') !== ''">
+                            <details class="mt-2"><summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300">Ausgabe</summary>
+                                <pre class="mt-2 max-h-64 overflow-auto rounded-lg bg-gray-900 p-3 text-xs text-gray-100" x-text="dbcheck.output"></pre></details>
+                        </template>
+                    </div>
+                    <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 p-5">
+                        <div class="font-DINPro-bold text-gray-900 dark:text-gray-100">FSMO-Rollen</div>
+                        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300" x-text="`Alle bei ${fsmo}.`"></p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </template>
+</div>

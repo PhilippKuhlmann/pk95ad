@@ -1,0 +1,104 @@
+<!-- Computer (resources/views/modules/ad/computers.blade.php): the joined machines. Description, enabled and the OU can
+     be changed, a computer can be removed. Domain controllers are locked. -->
+<div x-data="computersPage" x-on:pk95-close="cancel()">
+    {% header title="Computer" sub="Rechner, die der Domäne beigetreten sind. Beitreten geht am Rechner selbst (Systemsteuerung → Domäne) mit einem Domänenkonto." %}{% endheader %}
+
+    {% include file="state" %}
+
+    <template x-if="editing !== null">
+        {% modal size="lg" %}
+            <span class="flex flex-wrap items-center gap-2"><span x-text="details.name || 'Computer'"></span>
+                <span x-show="dc" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-violet-100 font-sans text-violet-800 dark:bg-violet-900/70 dark:text-violet-100">Domänencontroller</span>
+            </span>
+        {% modalbody submit="save" %}
+            <p x-show="dc" class="mt-1 max-w-3xl text-sm text-gray-500 dark:text-gray-400">Ein Domänencontroller bleibt aktiv und in Domain Controllers. Nur die Beschreibung lässt sich ändern.</p>
+            <div class="mt-4 grid grid-cols-1 gap-4">
+                <div class="flex min-w-0 flex-col">
+                    {% label for="c-desc" text="Beschreibung" %}
+                    {% text id="c-desc" model="form.description" field="form.description" maxlength="1024" class="mt-1 w-full" %}
+                    {% error field="form.description" %}
+                </div>
+                <template x-if="!dc">
+                    <div class="flex min-w-0 flex-col">
+                        {% label text="Organisationseinheit" %}
+                        {% combobox model="form.ou_id" label="Organisationseinheit" options="ouOptions" search class="mt-1" %}
+                        {% help text="Gruppenrichtlinien gelten nach der OU, in der der Computer liegt." %}
+                        {% error field="form.ou_id" %}
+                    </div>
+                </template>
+                <template x-if="!dc">
+                    <div>{% checkbox model="form.enabled" label="Aktiv" help="Ein deaktivierter Computer kann sich nicht mehr an der Domäne anmelden." %}</div>
+                </template>
+            </div>
+            <table class="mt-4 w-full text-sm" data-computer-details>
+                <tbody>
+                    {% kv label="DNS-Name" value="details.dns_hostname" mono %}
+                    {% kv label="Betriebssystem" value="osText" %}
+                    {% kv label="Letzte Anmeldung" value="when(details.last_logon || 0)" %}
+                    {% kv label="Beigetreten" value="when(details.created_at || 0)" %}
+                    {% kv label="Gruppen" value="groupsText" %}
+                    {% kv label="SID" value="details.sid" mono %}
+                    {% kv label="DN" value="details.dn" mono %}
+                </tbody>
+            </table>
+        {% modalfoot %}
+        {% endmodal form save="Speichern" %}
+    </template>
+
+    <template x-if="loaded && !notReady">
+        <div>
+            <div class="mx-3 mt-2 flex flex-wrap items-center gap-2">
+                <input type="search" x-model.debounce.400ms="q" placeholder="Name enthält …" aria-label="Suche" class="rounded-lg border-gray-300 bg-white py-2 text-sm text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 w-full sm:w-60">
+                {% combobox model="ou" label="Organisationseinheit" options="ouOptions" placeholder="Alle OUs" reset="Alle OUs" search class="w-full sm:w-64" %}
+                <button type="button" x-show="q !== '' || ou !== ''" x-on:click="resetFilters()" class="text-sm text-cerulean-700 hover:underline dark:text-cerulean-300">Filter zurücksetzen</button>
+            </div>
+
+            <div class="loading-area" :aria-busy="busy ? 'true' : null" data-loading-area>
+                <template x-if="!rows.length && !loadError">
+                    {% empty message="q !== '' || ou !== '' ? 'Keine passenden Computer.' : 'Noch kein Computer ist der Domäne beigetreten.'" %}
+                </template>
+                <template x-if="rows.length">
+                    <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 relative m-3 overflow-x-auto">
+                        <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100" data-computers>
+                            <thead class="border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                                <tr><th class="px-4 py-3">Aktiv</th><th class="px-4 py-3">Name</th><th class="hidden px-4 py-3 md:table-cell">Betriebssystem</th>
+                                    <th class="hidden px-4 py-3 lg:table-cell">Organisationseinheit</th><th class="hidden px-4 py-3 lg:table-cell">Letzte Anmeldung</th>
+                                    <th class="px-4 py-3"><span class="sr-only">Aktionen</span></th></tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                                <template x-for="c in rows" :key="c.id">
+                                    <tr>
+                                        <td class="px-4 py-3 align-top">
+                                            <span x-show="c.is_dc" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-violet-100 text-violet-800 dark:bg-violet-900/70 dark:text-violet-100" data-tip="Domänencontroller bleiben aktiv">DC</span>
+                                            <template x-if="!c.is_dc">
+                                                {% switch on="c.enabled" label="c.name + ' aktiv'" x-on:click="toggle(c)" %}
+                                            </template>
+                                        </td>
+                                        <td class="min-w-40 px-4 py-3 align-top">
+                                            <button type="button" x-on:click="edit(c.id)" class="text-left font-DINPro-bold text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="c.name"></button>
+                                            <span class="block font-mono text-xs text-gray-500 dark:text-gray-400" x-text="c.dns_hostname"></span>
+                                            <span x-show="c.description" class="block text-xs text-gray-500 dark:text-gray-400" x-text="c.description"></span>
+                                            <span class="block text-xs text-gray-500 md:hidden dark:text-gray-400" x-text="c.os"></span>
+                                        </td>
+                                        <td class="hidden px-4 py-3 align-top text-gray-700 md:table-cell dark:text-gray-300"><span x-text="c.os"></span><span class="block text-xs text-gray-500 dark:text-gray-400" x-text="c.os_version"></span></td>
+                                        <td class="hidden px-4 py-3 align-top text-gray-700 lg:table-cell dark:text-gray-300" x-text="c.ou_path"></td>
+                                        <td class="hidden whitespace-nowrap px-4 py-3 align-top tabular-nums text-gray-700 lg:table-cell dark:text-gray-300" x-text="when(c.last_logon)"></td>
+                                        <td class="px-4 py-3 align-top">
+                                            <div class="flex justify-end gap-1">
+                                                {% iconbtn title="Bearbeiten" x-on:click="edit(c.id)" %}{% icon name="pencil" class="h-4 w-4" %}</button>
+                                                <template x-if="!c.is_dc">
+                                                    {% iconbtn :title="c.name + ' entfernen'" tone="rot" x-on:click="askDelete(c)" %}{% icon name="trash" class="h-4 w-4" %}</button>
+                                                </template>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                        <p x-show="total > rows.length" class="border-t border-gray-100 px-4 py-2 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400" x-text="`${rows.length} von ${total} angezeigt. Grenze die Suche ein.`"></p>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </template>
+</div>

@@ -1,0 +1,147 @@
+<!-- Gruppen (resources/views/modules/ad/groups.blade.php): list with search, OU, type and scope filter; create/edit
+     with the direct members. Built-in groups keep name, type, scope and place. -->
+<div x-data="groupsPage" x-on:pk95-close="cancel()">
+    {% header title="Gruppen" sub="Sicherheitsgruppen vergeben Rechte (etwa auf Freigaben), Verteilergruppen sind nur Listen. Domänen-Admin wird, wer in Domain Admins ist." %}
+        <template x-if="loaded && !notReady && editing === null">
+            {% button x-on:click="create()" %}{% icon name="plus" class="h-4 w-4" sw="2.2" %}Gruppe anlegen</button>
+        </template>
+    {% endheader %}
+
+    {% include file="state" %}
+
+    <template x-if="editing !== null">
+        {% modal size="2xl" %}
+            <span class="flex flex-wrap items-center gap-2"><span x-text="editing === 'new' ? 'Gruppe anlegen' : (details.name || 'Gruppe bearbeiten')"></span>
+                <span x-show="builtin" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-violet-100 font-sans text-violet-800 dark:bg-violet-900/70 dark:text-violet-100">Built-in</span>
+            </span>
+        {% modalbody submit="save" %}
+            <p x-show="builtin" class="mt-1 max-w-3xl text-sm text-gray-500 dark:text-gray-400">Eine eingebaute Gruppe: Name, Art, Bereich und Ort bleiben. Beschreibung und Mitglieder lassen sich ändern.</p>
+
+            <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div class="flex min-w-0 flex-col">
+                    {% label for="g-name" text="Name" required %}
+                    {% text id="g-name" model="form.name" field="form.name" maxlength="64" :disabled="builtin" class="mt-1 w-full" %}
+                    {% help text="Bis 64 Zeichen, in der Domäne eindeutig." %}
+                    {% error field="form.name" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="g-mail" text="E-Mail" %}
+                    {% text id="g-mail" type="email" model="form.email" field="form.email" class="mt-1 w-full" %}
+                    {% error field="form.email" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="g-type" text="Art" %}
+                    {% select id="g-type" model="form.type" field="form.type" :disabled="builtin" class="mt-1" %}
+                        <template x-for="[v, l] in Object.entries(TYPES)" :key="v"><option :value="v" x-text="l" :selected="v === form.type"></option></template>
+                    </select>
+                    {% error field="form.type" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="g-scope" text="Bereich" %}
+                    {% select id="g-scope" model="form.scope" field="form.scope" :disabled="builtin" class="mt-1" %}
+                        <template x-for="[v, l] in scopeChoices" :key="v"><option :value="v" x-text="l" :selected="v === form.scope"></option></template>
+                    </select>
+                    {% help text="Global: Konten dieser Domäne. Lokal: Rechte in dieser Domäne. Universal: über Domänen hinweg." %}
+                    {% error field="form.scope" %}
+                </div>
+                <div class="flex min-w-0 flex-col md:col-span-2">
+                    {% label text="Organisationseinheit" %}
+                    <div x-show="builtin" class="mt-1 text-sm text-gray-700 dark:text-gray-300" x-text="details.ou_path || ''"></div>
+                    <template x-if="!builtin">
+                        {% combobox model="form.ou_id" label="Organisationseinheit" options="ouOptions" placeholder="Users" reset="Users (Standard)" reset-if="editing === 'new'" search class="mt-1" %}
+                    </template>
+                    {% help text="Leer beim Anlegen: der Container Users." %}
+                    {% error field="form.ou_id" %}
+                </div>
+                <div class="flex min-w-0 flex-col md:col-span-2">
+                    {% label for="g-desc" text="Beschreibung" %}
+                    {% text id="g-desc" model="form.description" field="form.description" maxlength="1024" class="mt-1 w-full" %}
+                    {% error field="form.description" %}
+                </div>
+                <div class="flex min-w-0 flex-col md:col-span-2">
+                    {% label text="Mitglieder" %}
+                    {% combobox model="form.member_ids" label="Mitglieder" options="memberOptions" multiple search placeholder="Keine Mitglieder" many="Mitglieder" class="mt-1" %}
+                    {% help text="Direkte Mitglieder: Benutzer, Gruppen und Computer." %}
+                    {% error field="form.member_ids" %}
+                </div>
+                <template x-if="primaryMembers.length">
+                    <div class="md:col-span-2" data-primary-members>
+                        <div class="text-sm font-medium text-gray-700 dark:text-gray-300">Mitglied über die primäre Gruppe</div>
+                        <p class="text-xs text-gray-500 dark:text-gray-400" x-text="`Für diese Konten ist ${details.name || 'die Gruppe'} die primäre Gruppe. Sie bleiben Mitglied und lassen sich hier nicht entfernen; das geht nur, indem man ihnen eine andere primäre Gruppe gibt.`"></p>
+                        <ul class="mt-2 flex flex-wrap gap-1.5">
+                            <template x-for="m in primaryMembers" :key="m.id">
+                                <li class="inline-flex items-center gap-1 rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-700 dark:bg-gray-700 dark:text-gray-200" data-tip="Primäre Gruppe, nicht entfernbar">
+                                    {% icon name="lock" class="h-3 w-3" %}<span x-text="m.name"></span><span x-show="m.username && m.username !== m.name" class="font-mono text-gray-500 dark:text-gray-400" x-text="m.username"></span><span class="sr-only">(primäre Gruppe, nicht entfernbar)</span>
+                                </li>
+                            </template>
+                        </ul>
+                    </div>
+                </template>
+            </div>
+
+            <template x-if="editing !== 'new'">
+                <table class="mt-4 w-full text-sm" data-group-details>
+                    <tbody>
+                        {% kv label="Mitglied von" value="memberOfText" %}
+                        {% kv label="Benutzer insgesamt" value="(details.effective_users || []).length + ' (auch über verschachtelte Gruppen)'" %}
+                        {% kv label="SID" value="details.sid" mono %}
+                        {% kv label="DN" value="details.dn" mono %}
+                    </tbody>
+                </table>
+            </template>
+        {% modalfoot %}
+        {% endmodal form :save="editing === 'new' ? 'Anlegen' : 'Speichern'" %}
+    </template>
+
+    <template x-if="loaded && !notReady">
+        <div>
+            <div class="mx-3 mt-2 flex flex-wrap items-center gap-2">
+                <input type="search" x-model.debounce.400ms="q" placeholder="Name enthält …" aria-label="Suche" class="rounded-lg border-gray-300 bg-white py-2 text-sm text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 w-full sm:w-60">
+                {% combobox model="ou" label="Organisationseinheit" options="ouOptions" placeholder="Alle OUs" reset="Alle OUs" search class="w-full sm:w-56" %}
+                {% combobox model="type" label="Art" options="typeOptions" placeholder="Alle Arten" reset="Alle Arten" class="w-full sm:w-48" %}
+                {% combobox model="scope" label="Bereich" options="scopeOptions" placeholder="Alle Bereiche" reset="Alle Bereiche" class="w-full sm:w-48" %}
+                <button type="button" x-show="filtered" x-on:click="resetFilters()" class="text-sm text-cerulean-700 hover:underline dark:text-cerulean-300">Filter zurücksetzen</button>
+            </div>
+
+            <div class="loading-area" :aria-busy="busy ? 'true' : null" data-loading-area>
+                <template x-if="!rows.length && !loadError">
+                    {% empty message="filtered ? 'Keine passenden Gruppen.' : 'Noch keine Gruppen.'" %}
+                </template>
+                <template x-if="rows.length">
+                    <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 relative m-3 overflow-x-auto">
+                        <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100" data-groups>
+                            <thead class="border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                                <tr><th class="px-4 py-3">Name</th><th class="hidden px-4 py-3 sm:table-cell">Art</th><th class="hidden px-4 py-3 md:table-cell">Organisationseinheit</th>
+                                    <th class="px-4 py-3 text-right">Mitglieder</th><th class="px-4 py-3"><span class="sr-only">Aktionen</span></th></tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                                <template x-for="g in rows" :key="g.id">
+                                    <tr>
+                                        <td class="min-w-48 px-4 py-3 align-top">
+                                            <button type="button" x-on:click="edit(g.id)" class="text-left font-DINPro-bold text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="g.name"></button>
+                                            <span x-show="g.builtin" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium ml-1 bg-violet-100 text-violet-800 dark:bg-violet-900/70 dark:text-violet-100">Built-in</span>
+                                            <span x-show="g.description" class="block text-xs text-gray-500 dark:text-gray-400" x-text="g.description"></span>
+                                            <span class="block text-xs text-gray-500 sm:hidden dark:text-gray-400" x-text="`${TYPES[g.type] || g.type}, ${SCOPES[g.scope] || g.scope}`"></span>
+                                        </td>
+                                        <td class="hidden px-4 py-3 align-top text-gray-700 sm:table-cell dark:text-gray-300"><span x-text="TYPES[g.type] || g.type"></span><span class="block text-xs text-gray-500 dark:text-gray-400" x-text="SCOPES[g.scope] || g.scope"></span></td>
+                                        <td class="hidden px-4 py-3 align-top text-gray-700 md:table-cell dark:text-gray-300" x-text="g.ou_path"></td>
+                                        <td class="px-4 py-3 text-right align-top tabular-nums" x-text="g.member_count"></td>
+                                        <td class="px-4 py-3 align-top">
+                                            <div class="flex justify-end gap-1">
+                                                {% iconbtn title="Bearbeiten" x-on:click="edit(g.id)" %}{% icon name="pencil" class="h-4 w-4" %}</button>
+                                                <template x-if="!g.protected">
+                                                    {% iconbtn :title="g.name + ' löschen'" tone="rot" x-on:click="askDelete(g)" %}{% icon name="trash" class="h-4 w-4" %}</button>
+                                                </template>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                        <p x-show="total > rows.length" class="border-t border-gray-100 px-4 py-2 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400" x-text="`${rows.length} von ${total} angezeigt. Grenze die Suche ein.`"></p>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </template>
+</div>

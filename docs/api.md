@@ -34,9 +34,15 @@ see `docs/design.md`.
 `Authorization: Bearer <PK95_CORE_TOKEN>` (constant-time comparison via `hmac.compare_digest`, tokens shorter
 than 32 chars never match). `/` serves a short HTML note.
 
-**Standalone** (no `PK95_CORE_MODE`): v1 has no own UI or login. The API then requires
-`Authorization: Bearer <PK95AD_TOKEN>` (also at least 32 chars); without `PK95AD_TOKEN` only `/core/health`
-answers (everything else `401`). Useful for scripts and tests.
+**Standalone** (no `PK95_CORE_MODE`): the API requires `Authorization: Bearer <PK95AD_TOKEN>` (also at least
+32 chars); without `PK95AD_TOKEN` only `/core/health` answers (everything else `401`). Useful for scripts and tests.
+
+**Web interface** (only with `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH`, see docs/design.md → Web interface):
+the pages of the interface call the same `/api/*` routes with the session cookie `pk95ad_session` and the session's
+CSRF token in `X-CSRF-Token` (on every method, GET too). Without the header (or with a wrong one) a request with a
+valid session answers `403 {"error": "Ungültiges CSRF-Token."}`, without a session `401`. A request that carries an
+`Authorization` header is only checked against the token (no fallback to the session). `/core/*` and
+`POST /api/computers/odj` never accept the session. Without the UI variables nothing of this exists.
 
 ## Core protocol routes
 

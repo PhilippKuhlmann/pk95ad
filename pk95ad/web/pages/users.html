@@ -1,0 +1,224 @@
+<!-- Benutzer (resources/views/modules/ad/users.blade.php): list with search and OU filter, create/edit in one dialog,
+     password, unlock, enable/disable and delete. -->
+<div x-data="usersPage" x-on:pk95-close="closed($event.detail.name)">
+    {% header title="Benutzer" sub="Konten der Domäne. Anmelden an Windows-Rechnern mit Benutzername und Kennwort oder dem Anmeldenamen (UPN)." %}
+        <template x-if="loaded && !notReady && editing === null">
+            {% button x-on:click="create()" %}{% icon name="plus" class="h-4 w-4" sw="2.2" %}Benutzer anlegen</button>
+        </template>
+    {% endheader %}
+
+    {% include file="state" %}
+
+    <!-- create / edit -->
+    <template x-if="editing !== null">
+        {% modal size="2xl" close="form" %}
+            <span class="flex flex-wrap items-center gap-2"><span x-text="editing === 'new' ? 'Benutzer anlegen' : (details.display_name || 'Benutzer bearbeiten')"></span>
+                <span x-show="details.builtin" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-violet-100 font-sans text-violet-800 dark:bg-violet-900/70 dark:text-violet-100">Built-in</span>
+            </span>
+        {% modalbody submit="save" %}
+            <p x-show="locked" class="mt-1 max-w-3xl text-sm text-gray-500 dark:text-gray-400"
+                x-text="'Ein eingebautes Konto: Name, Ort und Anmeldename bleiben, wie sie sind' + (details.username === 'Administrator' ? ', und es lässt sich nicht deaktivieren' : '') + '.'"></p>
+
+            <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div class="flex min-w-0 flex-col">
+                    {% label for="u-given" text="Vorname" %}
+                    {% text id="u-given" model="form.given_name" field="form.given_name" maxlength="64" class="mt-1 w-full" %}
+                    {% error field="form.given_name" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="u-sur" text="Nachname" %}
+                    {% text id="u-sur" model="form.surname" field="form.surname" maxlength="64" class="mt-1 w-full" %}
+                    {% error field="form.surname" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="u-display" text="Anzeigename" %}
+                    {% text id="u-display" model="form.display_name" field="form.display_name" maxlength="64" :disabled="locked" class="mt-1 w-full" %}
+                    {% help text="Bis 64 Zeichen, ohne / und \. Leer: Vor- und Nachname. Zugleich der Objektname in der OU." %}
+                    {% error field="form.display_name" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="u-name" text="Benutzername" required %}
+                    {% text id="u-name" model="form.username" field="form.username" maxlength="20" autocomplete="off" :disabled="locked" class="mt-1 w-full font-mono text-sm" %}
+                    {% help text="Für die Anmeldung als DOMÄNE\name, bis 20 Zeichen." %}
+                    {% error field="form.username" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="u-upn" text="Anmeldename (UPN)" %}
+                    {% text id="u-upn" model="form.upn" field="form.upn" :disabled="locked" class="mt-1 w-full font-mono text-sm" %}
+                    {% help text="Leer: benutzername@domäne." %}
+                    {% error field="form.upn" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="u-mail" text="E-Mail" %}
+                    {% text id="u-mail" type="email" model="form.email" field="form.email" class="mt-1 w-full" %}
+                    {% error field="form.email" %}
+                </div>
+                <div class="flex min-w-0 flex-col md:col-span-2">
+                    {% label text="Organisationseinheit" %}
+                    <div x-show="locked" class="mt-1 text-sm text-gray-700 dark:text-gray-300" x-text="details.ou_path || ''"></div>
+                    <template x-if="!locked">
+                        {% combobox model="form.ou_id" label="Organisationseinheit" options="ouOptions" placeholder="Users" reset="Users (Standard)" reset-if="editing === 'new'" search class="mt-1" %}
+                    </template>
+                    {% help text="Leer beim Anlegen: der Container Users." %}
+                    {% error field="form.ou_id" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label for="u-exp" text="Konto läuft ab" %}
+                    {% text id="u-exp" type="date" model="form.expires" field="form.expires" class="mt-1 w-full" %}
+                    {% help text="Letzter Tag, an dem man sich anmelden kann. Leer: nie." %}
+                    {% error field="form.expires" %}
+                </div>
+                <div class="flex min-w-0 flex-col md:col-span-3">
+                    {% label for="u-desc" text="Beschreibung" %}
+                    {% text id="u-desc" model="form.description" field="form.description" maxlength="1024" class="mt-1 w-full" %}
+                    {% error field="form.description" %}
+                </div>
+                <div class="flex min-w-0 flex-col md:col-span-3">
+                    {% label text="Gruppen" %}
+                    {% combobox model="form.group_ids" label="Gruppen" options="groupOptions" multiple search placeholder="Keine Gruppe" many="Gruppen" class="mt-1" %}
+                    {% help text="Direkte Mitgliedschaften. Die primäre Gruppe (meist Domain Users) bleibt." %}
+                    {% error field="form.group_ids" %}
+                </div>
+                <template x-if="editing === 'new'">
+                    <div class="flex min-w-0 flex-col md:col-span-2">
+                        {% label for="u-pw" text="Kennwort" required %}
+                        {% text id="u-pw" type="password" data-secret="password" autocomplete="new-password" field="form.password" class="mt-1 w-full" %}
+                        {% help text="Muss der Kennwortrichtlinie der Domäne entsprechen." %}
+                        {% error field="form.password" %}
+                    </div>
+                </template>
+            </div>
+
+            <div class="mt-3 flex flex-col gap-1">
+                {% checkbox model="form.enabled" label="Aktiv" :disabled="details.username === 'Administrator'" %}
+                {% checkbox model="form.must_change_password" label="Kennwort bei der nächsten Anmeldung ändern" %}
+                {% checkbox model="form.password_never_expires" label="Kennwort läuft nie ab" %}
+            </div>
+
+            <details class="mt-4 rounded-lg border border-gray-200 dark:border-gray-700" :open="!!(form.profile_path || form.home_directory || form.script_path)">
+                <summary class="cursor-pointer px-4 py-2 text-sm font-DINPro-bold text-gray-700 dark:text-gray-200">Profil, Basisordner und Anmeldeskript</summary>
+                <div class="grid grid-cols-1 gap-4 border-t border-gray-200 p-4 md:grid-cols-[2fr_2fr_1fr] dark:border-gray-700">
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="u-profile" text="Profilpfad" %}
+                        {% text id="u-profile" model="form.profile_path" field="form.profile_path" placeholder="\\server\profiles\name" class="mt-1 w-full font-mono text-sm" %}
+                        {% help text="Servergespeichertes Profil, UNC-Pfad." %}
+                        {% error field="form.profile_path" %}
+                    </div>
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="u-home" text="Basisordner" %}
+                        {% text id="u-home" model="form.home_directory" field="form.home_directory" placeholder="\\nas\home\name" class="mt-1 w-full font-mono text-sm" %}
+                        {% help text="UNC-Pfad, wird als Laufwerk verbunden." %}
+                        {% error field="form.home_directory" %}
+                    </div>
+                    <div class="flex min-w-0 flex-col">
+                        {% label for="u-drive" text="Laufwerk" %}
+                        {% text id="u-drive" model="form.home_drive" field="form.home_drive" placeholder="H:" maxlength="2" class="mt-1 w-full font-mono text-sm uppercase" %}
+                        {% error field="form.home_drive" %}
+                    </div>
+                    <div class="flex min-w-0 flex-col md:col-span-3">
+                        {% label for="u-script" text="Anmeldeskript" %}
+                        {% text id="u-script" model="form.script_path" field="form.script_path" placeholder="logon.bat" class="mt-1 w-full font-mono text-sm" %}
+                        {% help text="Pfad in der NETLOGON-Freigabe, etwa logon.bat (siehe Skripte)." %}
+                        {% error field="form.script_path" %}
+                    </div>
+                </div>
+            </details>
+
+            <template x-if="editing !== 'new'">
+                <table class="mt-4 w-full text-sm" data-user-details>
+                    <tbody>
+                        {% kv label="Primäre Gruppe" value="(details.primary_group || {}).name" %}
+                        {% kv label="Letzte Anmeldung" value="when(details.last_logon || 0)" %}
+                        {% kv label="Kennwort gesetzt" value="when(details.password_last_set || 0)" %}
+                        {% kv label="Fehlversuche" value="String(details.bad_password_count || 0)" %}
+                        {% kv label="Angelegt" value="when(details.created_at || 0)" %}
+                        {% kv label="SID" value="details.sid" mono %}
+                        {% kv label="DN" value="details.dn" mono %}
+                    </tbody>
+                </table>
+            </template>
+        {% modalfoot %}
+        {% endmodal form :save="editing === 'new' ? 'Anlegen' : 'Speichern'" %}
+    </template>
+
+    <!-- password -->
+    <template x-if="passwordFor !== null">
+        {% modal size="md" close="password" %}<span x-text="'Kennwort für ' + passwordName"></span>{% modalbody submit="savePassword" %}
+            <div class="flex min-w-0 flex-col mt-2">
+                {% label for="p-pw" text="Neues Kennwort" %}
+                {% text id="p-pw" type="password" data-secret="password" autocomplete="new-password" field="passwordForm.password" class="mt-1 w-full" %}
+                {% help text="Muss der Kennwortrichtlinie der Domäne entsprechen." %}
+                {% error field="passwordForm.password" %}
+            </div>
+            {% checkbox model="passwordChange" label="Bei der nächsten Anmeldung ändern" %}
+        {% modalfoot %}
+        {% endmodal form save="Kennwort setzen" %}
+    </template>
+
+    <template x-if="loaded && !notReady">
+        <div>
+            <div class="mx-3 mt-2 flex flex-wrap items-center gap-2">
+                <input type="search" x-model.debounce.400ms="q" placeholder="Name, Benutzername oder E-Mail …" aria-label="Suche" class="rounded-lg border-gray-300 bg-white py-2 text-sm text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 w-full sm:w-72">
+                {% combobox model="ou" label="Organisationseinheit" options="ouOptions" placeholder="Alle OUs" reset="Alle OUs" search class="w-full sm:w-64" %}
+                <button type="button" x-show="filtered" x-on:click="resetFilters()" class="text-sm text-cerulean-700 hover:underline dark:text-cerulean-300">Filter zurücksetzen</button>
+            </div>
+
+            <!-- dims while a filter loads -->
+            <div class="loading-area" :aria-busy="busy ? 'true' : null" data-loading-area>
+                <template x-if="!rows.length && !loadError">
+                    {% empty message="filtered ? 'Keine passenden Benutzer.' : 'Noch keine Benutzer.'" %}
+                </template>
+                <template x-if="rows.length">
+                    <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 relative m-3 overflow-x-auto">
+                        <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100" data-users>
+                            <thead class="border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                                <tr><th class="px-4 py-3">Aktiv</th><th class="px-4 py-3">Name</th><th class="hidden px-4 py-3 md:table-cell">Organisationseinheit</th>
+                                    <th class="hidden px-4 py-3 lg:table-cell">Letzte Anmeldung</th><th class="px-4 py-3"><span class="sr-only">Aktionen</span></th></tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                                <template x-for="u in rows" :key="u.id">
+                                    <tr>
+                                        <td class="px-4 py-3 align-top">
+                                            <span x-show="isAdmin(u)" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300" data-tip="Der Administrator lässt sich nicht deaktivieren">immer</span>
+                                            <template x-if="!isAdmin(u)">
+                                                {% switch on="u.enabled" label="u.username + ' aktiv'" x-on:click="toggle(u)" %}
+                                            </template>
+                                        </td>
+                                        <td class="min-w-48 px-4 py-3 align-top">
+                                            <button type="button" x-on:click="edit(u.id)" class="text-left font-DINPro-bold text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="u.display_name || u.username"></button>
+                                            <span class="block font-mono text-xs text-gray-500 dark:text-gray-400" x-text="u.username + (u.email ? ' · ' + u.email : '')"></span>
+                                            <span class="mt-1 flex flex-wrap gap-1">
+                                                <span x-show="u.builtin" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-violet-100 text-violet-800 dark:bg-violet-900/70 dark:text-violet-100">Built-in</span>
+                                                <span x-show="!u.enabled" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">Deaktiviert</span>
+                                                <span x-show="u.locked" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-100">Gesperrt</span>
+                                                <span x-show="expired(u)" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100">Abgelaufen</span>
+                                                <span x-show="!expired(u) && (u.expires_at || 0) > 0" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200" x-text="'Läuft ab ' + day(u.expires_at)"></span>
+                                                <span x-show="u.must_change_password" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-cerulean-100 text-cerulean-800 dark:bg-cerulean-900 dark:text-cerulean-100">Kennwort ändern</span>
+                                            </span>
+                                            <span class="mt-1 block text-xs text-gray-500 md:hidden dark:text-gray-400" x-text="u.ou_path"></span>
+                                        </td>
+                                        <td class="hidden px-4 py-3 align-top text-gray-700 md:table-cell dark:text-gray-300" x-text="u.ou_path"></td>
+                                        <td class="hidden whitespace-nowrap px-4 py-3 align-top tabular-nums text-gray-700 lg:table-cell dark:text-gray-300" x-text="when(u.last_logon)"></td>
+                                        <td class="px-4 py-3 align-top">
+                                            <div class="flex justify-end gap-1">
+                                                <template x-if="u.locked">
+                                                    {% button size="sm" color="gray" x-on:click="unlock(u)" %}Entsperren</button>
+                                                </template>
+                                                {% iconbtn title="Kennwort setzen" x-on:click="password(u)" %}{% icon name="key" class="h-4 w-4" %}</button>
+                                                {% iconbtn title="Bearbeiten" x-on:click="edit(u.id)" %}{% icon name="pencil" class="h-4 w-4" %}</button>
+                                                <template x-if="!u.protected">
+                                                    {% iconbtn :title="u.username + ' löschen'" tone="rot" x-on:click="askDelete(u)" %}{% icon name="trash" class="h-4 w-4" %}</button>
+                                                </template>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                        <p x-show="total > rows.length" class="border-t border-gray-100 px-4 py-2 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400" x-text="`${rows.length} von ${total} angezeigt. Grenze die Suche ein.`"></p>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </template>
+</div>

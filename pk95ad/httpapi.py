@@ -62,6 +62,7 @@ class Response:
     status: int
     body: object = None
     content_type: str = "application/json; charset=utf-8"
+    headers: list = field(default_factory=list)  # extra (name, value) pairs: Set-Cookie, Location, …
 
 
 @dataclass
@@ -70,6 +71,7 @@ class Route:
     pattern: re.Pattern
     handler: object
     auth: bool = True
+    session: bool = True  # an /api/* route the web interface may call with its session (ui.py)
 
 
 def compile_path(path: str) -> re.Pattern:
@@ -93,9 +95,10 @@ class Router:
     def __init__(self):
         self.routes: list[Route] = []
 
-    def add(self, method: str, path: str, handler, auth: bool = True) -> None:
-        """path uses {name} for one segment, {name:regex} for a custom pattern (braces may nest)."""
-        self.routes.append(Route(method, compile_path(path), handler, auth))
+    def add(self, method: str, path: str, handler, auth: bool = True, session: bool = True) -> None:
+        """path uses {name} for one segment, {name:regex} for a custom pattern (braces may nest).
+        session=False: only the bearer token, never the session of the web interface."""
+        self.routes.append(Route(method, compile_path(path), handler, auth, session))
 
     def match(self, method: str, path: str):
         allowed = []
@@ -118,7 +121,9 @@ def token_ok(header: str | None, token: str) -> bool:
     return hmac.compare_digest(given.strip().encode("utf-8"), token.encode("utf-8"))
 
 
-def make_handler(router: Router, token: str, core_mode: bool):
+def make_handler(router: Router, token: str, core_mode: bool, ui=None):
+    """ui: the web interface (ui.Ui) when PK95_UI_PASSWORD(_HASH) is set, else None: then nothing of it exists."""
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "pk95ad"
         sys_version = ""
@@ -140,6 +145,8 @@ def make_handler(router: Router, token: str, core_mode: bool):
                 self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            for name, value in resp.headers:
+                self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD" and resp.status != 204:
                 self.wfile.write(data)
@@ -152,6 +159,10 @@ def make_handler(router: Router, token: str, core_mode: bool):
             path = url.path or "/"
             query = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
             method = self.command
+
+            if ui is not None and ui.owns(path):
+                self._ui(method, path, query)
+                return
 
             if path == "/" and method in ("GET", "HEAD"):
                 if core_mode:
@@ -176,9 +187,16 @@ def make_handler(router: Router, token: str, core_mode: bool):
                 return
 
             if route.auth and not token_ok(self.headers.get("Authorization"), token):
-                self._drain()
-                self._error(401, "Nicht angemeldet.")
-                return
+                # the web interface: its session plus the CSRF token in X-CSRF-Token, only for /api/* routes
+                via_ui = (ui.api_auth(self.headers) if ui is not None and route.session
+                          and path.startswith("/api/") and not self.headers.get("Authorization") else None)
+                if via_ui != "ok":
+                    self._drain()
+                    if via_ui == "csrf":
+                        self._error(403, "Ungültiges CSRF-Token.")
+                    else:
+                        self._error(401, "Nicht angemeldet.")
+                    return
 
             body = None
             if method in ("POST", "PUT", "DELETE", "PATCH"):
@@ -224,6 +242,32 @@ def make_handler(router: Router, token: str, core_mode: bool):
                 resp = Response(200, resp)
             self._send(resp)
 
+        def _ui(self, method: str, path: str, query: dict) -> None:
+            """Login, logout, pages and static files of the web interface; form bodies of at most 16 KiB."""
+            from .ui import MAX_FORM, UiRequest  # only with the interface switched on
+            body = b""
+            if method == "POST":
+                length = self.headers.get("Content-Length")
+                if self.headers.get("Transfer-Encoding") or not (length or "0").isdigit():
+                    self._error(411, "Bitte Content-Length senden.")
+                    self.close_connection = True
+                    return
+                n = int(length or 0)
+                if n > MAX_FORM:
+                    self._error(413, "Die Anfrage ist zu groß.")
+                    self.close_connection = True
+                    return
+                body = self.rfile.read(n) if n else b""
+            else:
+                self._drain()
+            try:
+                resp = ui.handle(UiRequest(method, path, query, self.headers, self.client_address[0], body))
+            except Exception:  # noqa: BLE001 - the interface must answer
+                log.error("internal error on %s %s\n%s", method, path, traceback.format_exc())
+                self._error(500, "Interner Fehler. Details stehen im Log von PK95 AD.")
+                return
+            self._send(resp)
+
         def _drain(self) -> None:
             length = self.headers.get("Content-Length")
             if length and length.isdigit():
@@ -250,5 +294,5 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
-def serve(host: str, port: int, router: Router, token: str, core_mode: bool) -> Server:
-    return Server((host, port), make_handler(router, token, core_mode))
+def serve(host: str, port: int, router: Router, token: str, core_mode: bool, ui=None) -> Server:
+    return Server((host, port), make_handler(router, token, core_mode, ui))

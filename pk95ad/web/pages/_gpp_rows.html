@@ -1,0 +1,90 @@
+<!-- the rows of a preferences list per kind (partials/gpp/<kind>/cells.blade.php): one <tbody> per kind -->
+<template x-if="k.key === 'local_groups'">
+    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+        <template x-for="(row, i) in gpp[k.key]" :key="i + '|' + row.uid">
+            <tr data-gpp-row :data-changed="rowChanged(k, i) ? '' : null"
+                :class="rowMessages(k, i).length ? 'bg-red-50 dark:bg-red-950/40' : ((editIndex(k) === i || rowChanged(k, i)) ? 'bg-cerulean-50 dark:bg-cerulean-900/20' : '')">
+                <td class="px-2 py-2 align-top sm:px-3" :class="rowChanged(k, i) && 'border-l-4 border-cerulean-500'">
+                    <span class="font-DINPro-bold break-words" x-text="k.rowLabel(row)"></span>
+                    <span x-show="rowChanged(k, i)" class="block text-xs text-cerulean-700 dark:text-cerulean-300" x-text="row.uid === '' ? 'neu' : 'geändert'"></span>
+                    <span class="mt-1 block text-xs sm:hidden">{% include file="gpp_members" %}</span>
+                    {% include file="gpp_notes" %}
+                </td>
+                <td class="hidden px-2 py-2 align-top text-xs sm:table-cell sm:min-w-48 sm:px-3">{% include file="gpp_members" %}</td>
+                {% include file="gpp_audience" %}
+                {% include file="gpp_actions" %}
+            </tr>
+        </template>
+    </tbody>
+</template>
+
+<template x-if="k.key === 'drives'">
+    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+        <template x-for="(row, i) in gpp[k.key]" :key="i + '|' + row.uid">
+            <tr data-gpp-row :data-changed="rowChanged(k, i) ? '' : null"
+                :class="rowMessages(k, i).length ? 'bg-red-50 dark:bg-red-950/40' : ((editIndex(k) === i || rowChanged(k, i)) ? 'bg-cerulean-50 dark:bg-cerulean-900/20' : '')">
+                <td class="whitespace-nowrap px-2 py-2 sm:px-3 align-top" :class="rowChanged(k, i) && 'border-l-4 border-cerulean-500'">
+                    <span class="font-mono font-DINPro-bold" x-text="row.letter + ':'"></span>
+                    <span x-show="row.first_available" class="block text-xs text-gray-500 dark:text-gray-400" x-text="'erster freier ab ' + row.letter"></span>
+                    <span x-show="rowChanged(k, i)" class="block text-xs text-cerulean-700 dark:text-cerulean-300" x-text="row.uid === '' ? 'neu' : 'geändert'"></span>
+                </td>
+                <td class="px-2 py-2 align-top sm:min-w-40 sm:px-3">
+                    <span class="font-mono text-xs break-all" x-text="row.path !== '' ? row.path : '–'"></span>
+                    <span x-show="row.label !== ''" class="block text-xs text-gray-500 lg:hidden dark:text-gray-400" x-text="row.label"></span>
+                    {% include file="gpp_notes" %}
+                </td>
+                <td class="hidden px-2 py-2 sm:px-3 align-top text-gray-700 lg:table-cell dark:text-gray-300" x-text="row.label !== '' ? row.label : '–'"></td>
+                {% include file="gpp_audience" %}
+                <td class="hidden px-2 py-2 sm:px-3 align-top text-gray-700 md:table-cell dark:text-gray-300">
+                    <span x-text="actionLabel(row.action)"></span>
+                    <span x-show="row.visibility !== 'unchanged'" class="block text-xs text-gray-500 dark:text-gray-400" x-text="visibilityLabel(row.visibility)"></span>
+                </td>
+                {% include file="gpp_actions" %}
+            </tr>
+        </template>
+    </tbody>
+</template>
+
+<template x-if="k.key === 'printers'">
+    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+        <template x-for="(row, i) in gpp[k.key]" :key="i + '|' + row.uid">
+            <tr data-gpp-row :data-changed="rowChanged(k, i) ? '' : null"
+                :class="rowMessages(k, i).length ? 'bg-red-50 dark:bg-red-950/40' : ((editIndex(k) === i || rowChanged(k, i)) ? 'bg-cerulean-50 dark:bg-cerulean-900/20' : '')">
+                <td class="px-2 py-2 align-top sm:min-w-48 sm:px-3" :class="rowChanged(k, i) && 'border-l-4 border-cerulean-500'">
+                    <span class="font-mono text-xs break-all" x-text="row.path !== '' ? row.path : '–'"></span>
+                    <span x-show="row.default" class="ml-1 inline-flex items-center rounded bg-cerulean-100 px-1.5 py-0.5 text-xs font-medium text-cerulean-800 dark:bg-cerulean-900 dark:text-cerulean-100">Standard</span>
+                    <span x-show="rowChanged(k, i)" class="block text-xs text-cerulean-700 dark:text-cerulean-300" x-text="row.uid === '' ? 'neu' : 'geändert'"></span>
+                    {% include file="gpp_notes" %}
+                </td>
+                {% include file="gpp_audience" %}
+                <td class="hidden px-2 py-2 sm:px-3 align-top text-gray-700 md:table-cell dark:text-gray-300" x-text="actionLabel(row.action)"></td>
+                {% include file="gpp_actions" %}
+            </tr>
+        </template>
+    </tbody>
+</template>
+
+<template x-if="k.key === 'shortcuts'">
+    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+        <template x-for="(row, i) in gpp[k.key]" :key="i + '|' + row.uid">
+            <tr data-gpp-row :data-changed="rowChanged(k, i) ? '' : null"
+                :class="rowMessages(k, i).length ? 'bg-red-50 dark:bg-red-950/40' : ((editIndex(k) === i || rowChanged(k, i)) ? 'bg-cerulean-50 dark:bg-cerulean-900/20' : '')">
+                <td class="px-2 py-2 align-top sm:px-3" :class="rowChanged(k, i) && 'border-l-4 border-cerulean-500'">
+                    <span class="font-DINPro-bold" x-text="row.name !== '' ? row.name : '–'"></span>
+                    <span x-show="rowChanged(k, i)" class="block text-xs text-cerulean-700 dark:text-cerulean-300" x-text="row.uid === '' ? 'neu' : 'geändert'"></span>
+                    <span class="block font-mono text-xs break-all text-gray-500 md:hidden dark:text-gray-400" x-text="row.target_path"></span>
+                    <span class="block text-xs text-gray-500 lg:hidden dark:text-gray-400" x-text="locationLabel(row.location)"></span>
+                    {% include file="gpp_notes" %}
+                </td>
+                <td class="hidden px-2 py-2 sm:px-3 align-top md:table-cell">
+                    <span class="font-mono text-xs break-all" x-text="row.target_path !== '' ? row.target_path : '–'"></span>
+                    <span x-show="row.target_type === 'file' && row.arguments !== ''" class="block font-mono text-xs text-gray-500 dark:text-gray-400" x-text="row.arguments"></span>
+                </td>
+                <td class="hidden px-2 py-2 sm:px-3 align-top text-gray-700 lg:table-cell dark:text-gray-300" x-text="locationLabel(row.location)"></td>
+                {% include file="gpp_audience" %}
+                <td class="hidden px-2 py-2 sm:px-3 align-top text-gray-700 md:table-cell dark:text-gray-300" x-text="actionLabel(row.action)"></td>
+                {% include file="gpp_actions" %}
+            </tr>
+        </template>
+    </tbody>
+</template>

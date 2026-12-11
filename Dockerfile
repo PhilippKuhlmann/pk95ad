@@ -12,6 +12,8 @@ RUN apt-get update \
 		samba-ad-dc samba-ad-provision samba-dsdb-modules samba-vfs-modules python3-samba \
 		winbind smbclient ldb-tools krb5-user \
 		chrony tini iproute2 acl attr bind9-host tzdata ca-certificates \
+		# bcrypt for PK95_UI_PASSWORD_HASH of the optional web interface (pk95ad/ui.py)
+		python3-bcrypt \
 	&& rm -rf /var/lib/apt/lists/* \
 	# The image ships no domain: provisioning creates everything in the volumes.
 	&& rm -f /etc/samba/smb.conf /etc/krb5.conf \

@@ -1,0 +1,185 @@
+<!-- the editor of a preferences row per kind (partials/gpp/<kind>/fields.blade.php); k, e (index) and current (the row) -->
+<template x-if="k.key === 'drives'">
+    <div>
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-[8rem_1fr_1fr]">
+            <div class="flex min-w-0 flex-col">
+                {% label :for="'d-letter-' + e" text="Buchstabe" %}
+                {% select :id="'d-letter-' + e" model="current.letter" :field="'gpp.drives.' + e + '.letter'" class="mt-1" %}
+                    <template x-for="l in LETTERS" :key="l"><option :value="l" x-text="l + ':'" :selected="l === current.letter"></option></template>
+                </select>
+                {% error :field="'gpp.drives.' + e + '.letter'" %}
+            </div>
+            <div class="flex min-w-0 flex-col">
+                {% label :for="'d-path-' + e" text="Pfad" required %}
+                {% text :id="'d-path-' + e" model="current.path" :field="'gpp.drives.' + e + '.path'" maxlength="260" placeholder="\\nas\freigabe" class="mt-1 w-full font-mono text-sm" %}
+                {% help text="UNC-Pfad der Freigabe, bis 260 Zeichen." %}
+                {% error :field="'gpp.drives.' + e + '.path'" %}
+            </div>
+            <div class="flex min-w-0 flex-col">
+                {% label :for="'d-label-' + e" text="Bezeichnung" %}
+                {% text :id="'d-label-' + e" model="current.label" :field="'gpp.drives.' + e + '.label'" maxlength="128" class="mt-1 w-full" %}
+                {% help text="Name im Explorer, leer: der Freigabename." %}
+                {% error :field="'gpp.drives.' + e + '.label'" %}
+            </div>
+        </div>
+        {% include file="gpp_condition" %}
+        <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div class="flex min-w-0 flex-col">
+                {% label :for="'d-action-' + e" text="Aktion" %}
+                {% select :id="'d-action-' + e" model="current.action" :field="'gpp.drives.' + e + '.action'" class="mt-1" %}
+                    <template x-for="[v, l] in ACTIONS" :key="v"><option :value="v" x-text="l" :selected="v === current.action"></option></template>
+                </select>
+                {% help :text="k.actionHelp[current.action]" %}
+                {% error :field="'gpp.drives.' + e + '.action'" %}
+            </div>
+            <div class="flex min-w-0 flex-col">
+                {% label :for="'d-vis-' + e" text="Im Explorer" %}
+                {% select :id="'d-vis-' + e" model="current.visibility" :field="'gpp.drives.' + e + '.visibility'" class="mt-1" %}
+                    <template x-for="[v, l] in VISIBILITY" :key="v"><option :value="v" x-text="l" :selected="v === current.visibility"></option></template>
+                </select>
+                {% error :field="'gpp.drives.' + e + '.visibility'" %}
+            </div>
+        </div>
+        <div class="mt-2 flex flex-col gap-1">
+            {% checkbox model="current.first_available" label="Ersten freien Buchstaben ab diesem nehmen" help="Sonst muss der Buchstabe in dieser Gruppenrichtlinie eindeutig sein." %}
+            {% checkbox model="current.reconnect" label="Wieder verbinden" help="Das Laufwerk bleibt nach Abmelden und Neustart verbunden." %}
+        </div>
+    </div>
+</template>
+
+<template x-if="k.key === 'local_groups'">
+    <div>
+        <div class="flex min-w-0 flex-col">
+            {% label :for="'lg-group-' + e" text="Lokale Gruppe" %}
+            {% select :id="'lg-group-' + e" model="current.local_group" :field="'gpp.local_groups.' + e + '.local_group'" class="mt-1 md:w-1/2" %}
+                <template x-for="[v, l] in LOCAL_GROUPS" :key="v">
+                    <option :value="v" :disabled="localGroupUsed(current, v)" :selected="v === current.local_group" x-text="l + (localGroupUsed(current, v) ? ' (schon in dieser Gruppenrichtlinie)' : '')"></option>
+                </template>
+            </select>
+            {% help text="Jede lokale Gruppe kommt je Gruppenrichtlinie höchstens einmal vor." %}
+            {% error :field="'gpp.local_groups.' + e + '.local_group'" %}
+        </div>
+        <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div class="flex min-w-0 flex-col">
+                {% label text="Hinzufügen" %}
+                {% combobox model="current.add_ids" label="Hinzufügen" options="memberOptions" multiple search placeholder="Niemand" many="Konten" class="mt-1" %}
+                {% help text="Benutzer und Gruppen der Domäne, die Mitglied werden." %}
+                <p x-show="current.add_ids.length" class="mt-1 text-xs text-gray-700 dark:text-gray-300" data-chosen-add x-text="memberNames(current, 'add_ids')"></p>
+                {% error :field="'gpp.local_groups.' + e + '.add_ids'" %}
+            </div>
+            <div class="flex min-w-0 flex-col">
+                {% label text="Entfernen" %}
+                {% combobox model="current.remove_ids" label="Entfernen" options="memberOptions" multiple search placeholder="Niemand" many="Konten" class="mt-1" %}
+                {% help text="Benutzer und Gruppen der Domäne, die nicht Mitglied sein sollen." %}
+                <p x-show="current.remove_ids.length" class="mt-1 text-xs text-gray-700 dark:text-gray-300" data-chosen-remove x-text="memberNames(current, 'remove_ids')"></p>
+                {% error :field="'gpp.local_groups.' + e + '.remove_ids'" %}
+            </div>
+        </div>
+        {% error :field="'gpp.local_groups.' + e + '.members'" class="mt-1" %}
+        <div class="mt-3 flex flex-col gap-1">
+            {% checkbox model="current.remove_other_users" label="Alle anderen Benutzer entfernen" help="Benutzer, die nicht unter „Hinzufügen“ stehen, verlieren die Mitgliedschaft." %}
+            {% checkbox model="current.remove_other_groups" label="Alle anderen Gruppen entfernen" help="Gruppen, die nicht unter „Hinzufügen“ stehen, verlieren die Mitgliedschaft." %}
+        </div>
+        <template x-if="removesOthers(current)">
+            {% callout :title="'Achtung: alle anderen ' + removesOthers(current) + ' werden entfernt'" tone="gelb" class="mt-2" data-remove-others-warning %}
+                <span x-text="`Auf jedem Rechner, für den diese Gruppenrichtlinie gilt, verlieren alle ${removesOthers(current)} der lokalen Gruppe ${localGroupLabel(current)} ihre Mitgliedschaft, die hier nicht unter „Hinzufügen“ stehen, auch lokale Konten und Gruppen der Rechner.` + (current.local_group === 'administrators' ? ' Domain Admins nimmt PK95 AD dabei immer auf.' : '')"></span>
+            {% endcallout %}
+        </template>
+        <p x-show="!removesOthers(current) && current.local_group === 'administrators'" class="mt-2 text-xs text-gray-600 dark:text-gray-300" data-domain-admins-hint>Domain Admins lässt sich aus den Administratoren nicht entfernen.</p>
+        {% include file="gpp_condition" %}
+    </div>
+</template>
+
+<template x-if="k.key === 'printers'">
+    <div>
+        <div class="flex min-w-0 flex-col">
+            {% label :for="'pr-path-' + e" text="Drucker" required %}
+            {% text :id="'pr-path-' + e" model="current.path" :field="'gpp.printers.' + e + '.path'" maxlength="260" placeholder="\\druckserver\buero" class="mt-1 w-full font-mono text-sm" %}
+            {% help text="Freigegebener Drucker eines Druckservers als UNC-Pfad, keine TCP/IP-Drucker." %}
+            {% error :field="'gpp.printers.' + e + '.path'" %}
+        </div>
+        <div class="mt-2">
+            {% checkbox model="current.default" label="Als Standarddrucker festlegen" %}
+        </div>
+        {% include file="gpp_condition" %}
+        <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div class="flex min-w-0 flex-col">
+                {% label :for="'pr-action-' + e" text="Aktion" %}
+                {% select :id="'pr-action-' + e" model="current.action" :field="'gpp.printers.' + e + '.action'" class="mt-1" %}
+                    <template x-for="[v, l] in ACTIONS" :key="v"><option :value="v" x-text="l" :selected="v === current.action"></option></template>
+                </select>
+                {% help :text="k.actionHelp[current.action]" %}
+                {% error :field="'gpp.printers.' + e + '.action'" %}
+            </div>
+        </div>
+    </div>
+</template>
+
+<template x-if="k.key === 'shortcuts'">
+    <div>
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div class="flex min-w-0 flex-col">
+                {% label :for="'sc-name-' + e" text="Name" required %}
+                {% text :id="'sc-name-' + e" model="current.name" :field="'gpp.shortcuts.' + e + '.name'" maxlength="100" class="mt-1 w-full" %}
+                {% help text="So heißt die Verknüpfung, bis 100 Zeichen, ohne \ / : * ? &quot; &lt; &gt; |." %}
+                {% error :field="'gpp.shortcuts.' + e + '.name'" %}
+            </div>
+            <div class="flex min-w-0 flex-col">
+                {% label :for="'sc-loc-' + e" text="Ort" %}
+                {% select :id="'sc-loc-' + e" model="current.location" :field="'gpp.shortcuts.' + e + '.location'" class="mt-1" %}
+                    <template x-for="[v, l] in LOCATIONS" :key="v"><option :value="v" x-text="l" :selected="v === current.location"></option></template>
+                </select>
+                {% error :field="'gpp.shortcuts.' + e + '.location'" %}
+            </div>
+            <div class="flex min-w-0 flex-col">
+                {% label :for="'sc-type-' + e" text="Ziel" %}
+                {% select :id="'sc-type-' + e" model="current.target_type" :field="'gpp.shortcuts.' + e + '.target_type'" class="mt-1" %}
+                    <template x-for="[v, l] in TARGET_TYPES" :key="v"><option :value="v" x-text="l" :selected="v === current.target_type"></option></template>
+                </select>
+                {% error :field="'gpp.shortcuts.' + e + '.target_type'" %}
+            </div>
+            <div class="flex min-w-0 flex-col">
+                <div class="flex min-h-5 items-center justify-between gap-2"><label class="block font-medium text-sm text-gray-900 dark:text-gray-100" :for="'sc-target-' + e"><span x-text="current.target_type === 'file' ? 'Pfad' : 'Adresse'"></span><span class="ml-0.5 text-red-500" aria-hidden="true">*</span></label></div>
+                {% text :id="'sc-target-' + e" model="current.target_path" :field="'gpp.shortcuts.' + e + '.target_path'" :placeholder="current.target_type === 'file' ? '\\\\server\\programme\\app.exe' : 'https://intranet.example.de'" class="mt-1 w-full font-mono text-sm" %}
+                {% help :text="current.target_type === 'file' ? 'UNC-Pfad, etwa einer Datei oder eines Programms auf einer Freigabe.' : 'Beginnt mit http:// oder https://.'" %}
+                {% error :field="'gpp.shortcuts.' + e + '.target_path'" %}
+            </div>
+            <template x-if="current.target_type === 'file'">
+                <div class="flex min-w-0 flex-col md:col-span-2">
+                    {% label :for="'sc-args-' + e" text="Argumente" %}
+                    {% text :id="'sc-args-' + e" model="current.arguments" :field="'gpp.shortcuts.' + e + '.arguments'" maxlength="260" class="mt-1 w-full font-mono text-sm" %}
+                    {% help text="Optional, bis 260 Zeichen." %}
+                    {% error :field="'gpp.shortcuts.' + e + '.arguments'" %}
+                </div>
+            </template>
+        </div>
+        <details class="mt-3 rounded-lg border border-gray-200 dark:border-gray-700" :open="current.icon_path !== ''">
+            <summary class="cursor-pointer px-3 py-2 text-sm text-gray-700 dark:text-gray-300">Symbol</summary>
+            <div class="grid grid-cols-1 gap-4 border-t border-gray-200 p-3 md:grid-cols-[1fr_8rem] dark:border-gray-700">
+                <div class="flex min-w-0 flex-col">
+                    {% label :for="'sc-icon-' + e" text="Symboldatei" %}
+                    {% text :id="'sc-icon-' + e" model="current.icon_path" :field="'gpp.shortcuts.' + e + '.icon_path'" maxlength="260" class="mt-1 w-full font-mono text-sm" %}
+                    {% help text="Optional, etwa eine .ico- oder .exe-Datei; leer: das Symbol des Ziels." %}
+                    {% error :field="'gpp.shortcuts.' + e + '.icon_path'" %}
+                </div>
+                <div class="flex min-w-0 flex-col">
+                    {% label :for="'sc-index-' + e" text="Index" %}
+                    {% text :id="'sc-index-' + e" type="number" min="0" max="255" model="current.icon_index" :field="'gpp.shortcuts.' + e + '.icon_index'" class="mt-1 w-full tabular-nums" %}
+                    {% help text="0 bis 255." %}
+                    {% error :field="'gpp.shortcuts.' + e + '.icon_index'" %}
+                </div>
+            </div>
+        </details>
+        {% include file="gpp_condition" %}
+        <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div class="flex min-w-0 flex-col">
+                {% label :for="'sc-action-' + e" text="Aktion" %}
+                {% select :id="'sc-action-' + e" model="current.action" :field="'gpp.shortcuts.' + e + '.action'" class="mt-1" %}
+                    <template x-for="[v, l] in ACTIONS" :key="v"><option :value="v" x-text="l" :selected="v === current.action"></option></template>
+                </select>
+                {% help :text="k.actionHelp[current.action]" %}
+                {% error :field="'gpp.shortcuts.' + e + '.action'" %}
+            </div>
+        </div>
+    </div>
+</template>

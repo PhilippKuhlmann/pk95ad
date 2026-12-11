@@ -83,10 +83,11 @@ Samba-DNS läuft auf Port 5300, PK95 DNS leitet die AD-Zone dorthin weiter.
 
 ## Eigenständig installieren (ohne Core)
 
-PK95 AD hat **keine eigene Weboberfläche**. Ohne Core richtest du die Domäne über die JSON-API ein
-([docs/api.md](docs/api.md)) und verwaltest sie danach über die API, mit den Windows-Verwaltungstools (RSAT:
-„Active Directory-Benutzer und -Computer“, Gruppenrichtlinienverwaltung, DNS) von einem Domänenrechner aus oder
-mit `samba-tool` im Container.
+Ohne Core richtest du die Domäne über die JSON-API ein ([docs/api.md](docs/api.md)) und verwaltest sie danach über
+die API, mit den Windows-Verwaltungstools (RSAT: „Active Directory-Benutzer und -Computer“,
+Gruppenrichtlinienverwaltung, DNS) von einem Domänenrechner aus oder mit `samba-tool` im Container. Mit einem
+Passwort für die Oberfläche bringt PK95 AD dieselben Seiten wie in Core selbst mit, siehe
+[Eigenständig mit Oberfläche](#eigenständig-mit-oberfläche).
 
 **Voraussetzungen**
 
@@ -153,11 +154,116 @@ Endpunkte in [docs/api.md](docs/api.md) (Benutzer, Gruppen, Gruppenrichtlinien, 
   `docker run --rm -v ad_samba:/v -v "$PWD":/b debian tar czf /b/ad_samba.tgz -C /v .`, ebenso `ad_config` und
   `ad_data`), dann `docker compose start`. Nur bei gestopptem Container ist die Datenbank sicher konsistent.
 
+## Eigenständig mit Oberfläche
+
+Ohne Core kann PK95 AD seine Seiten selbst zeigen, im Design von PK95 Core: Domäne mit Einrichtungsassistent,
+Benutzer, Gruppen, Computer, Organisationseinheiten, Gruppenrichtlinien (mit Netzlaufwerken, Druckern,
+Verknüpfungen und lokalen Gruppen), DNS und Anmeldeskripte. Die Oberfläche ist nur aktiv, wenn
+`PK95_UI_PASSWORD` oder `PK95_UI_PASSWORD_HASH` gesetzt ist; sonst bleibt alles wie oben (nur die API). Sie läuft
+auf demselben Port wie die API (8389), Anmeldung mit `PK95_UI_USER` (Standard `admin`) und dem Passwort.
+
+> Die Oberfläche gibt es ab dem nächsten Release nach 1.5.1; `1.6.0` in den Beispielen steht für dieses Release.
+> Bis dahin enthält nur das Image `:main` die Oberfläche.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ui-users-dark.png">
+  <img alt="PK95 AD eigenständig: Benutzer der Domäne in der eigenen Oberfläche" src="docs/screenshots/ui-users-light.png">
+</picture>
+
+Benutzer der Domäne in der eigenen Oberfläche: dieselbe Seite wie in PK95 Core.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ui-gpo-dark.png">
+  <img alt="PK95 AD eigenständig: Einstellungen einer Gruppenrichtlinie mit Netzlaufwerken und Druckern" src="docs/screenshots/ui-gpo-light.png">
+</picture>
+
+Einstellungen einer Gruppenrichtlinie: Katalog nach Computer und Benutzer, dazu Netzlaufwerke, Drucker,
+Verknüpfungen und lokale Gruppen.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ui-domain-dark.png">
+  <img alt="PK95 AD eigenständig: Domäne mit Diensten, Uhrzeit und Zeitservern" src="docs/screenshots/ui-domain-light.png">
+</picture>
+
+Die Domäne mit Diensten, Uhrzeit und Zeitservern; vor der Einrichtung steht hier der Assistent.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ui-login-dark.png">
+  <img alt="PK95 AD eigenständig: Anmeldung" src="docs/screenshots/ui-login-light.png">
+</picture>
+
+Die Anmeldung der Oberfläche.
+
+**docker run**
+
+```bash
+docker run -d --name pk95-ad --restart unless-stopped --network host \
+  -e PK95_UI_USER=admin \
+  -e PK95_UI_PASSWORD='bitte-ein-langes-passwort-waehlen' \
+  -e PK95AD_TOKEN=bitte-durch-mindestens-32-zufaellige-zeichen-ersetzen \
+  -e TZ=Europe/Berlin \
+  -v ad_samba:/var/lib/samba -v ad_config:/etc/samba -v ad_data:/var/lib/pk95ad \
+  ghcr.io/philippkuhlmann/pk95-ad:1.6.0
+```
+
+Danach `http://192.0.2.10:8389/` öffnen (die Adresse des Hosts), anmelden und unter **Domäne** den Assistenten
+**Domäne einrichten** ausfüllen (Felder wie oben unter „Installation über PK95 Core“).
+
+**compose.yaml**
+
+```yaml
+services:
+  ad:
+    image: ghcr.io/philippkuhlmann/pk95-ad:1.6.0
+    container_name: pk95-ad
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      PK95_UI_USER: admin
+      # entweder das Passwort im Klartext …
+      PK95_UI_PASSWORD: "bitte-ein-langes-passwort-waehlen"
+      # … oder als bcrypt-Hash (dann PK95_UI_PASSWORD weglassen; $ in compose als $$ schreiben):
+      # PK95_UI_PASSWORD_HASH: "$$2b$$12$$…"
+      # PK95_UI_SECURE_COOKIE: "1"   # Cookie nur über HTTPS (hinter einem Reverse-Proxy mit TLS)
+      PK95AD_TOKEN: "bitte-durch-mindestens-32-zufaellige-zeichen-ersetzen"   # optional: die API für Skripte
+      PK95AD_DNS_PORT: "53"        # oder "5300" (Standard) mit Weiterleitung im eigenen DNS-Server
+      TZ: Europe/Berlin
+    volumes:
+      - ad_samba:/var/lib/samba
+      - ad_config:/etc/samba
+      - ad_data:/var/lib/pk95ad
+volumes:
+  ad_samba:
+  ad_config:
+  ad_data:
+```
+
+Einen bcrypt-Hash erzeugt z. B. `htpasswd -nbBC 12 admin 'passwort' | cut -d: -f2` (Paket `apache2-utils`) oder
+`python3 -c 'import bcrypt; print(bcrypt.hashpw(b"passwort", bcrypt.gensalt()).decode())'`.
+
+Gut zu wissen:
+
+- Die Oberfläche spricht unverschlüsselt HTTP. Außerhalb eines vertrauenswürdigen Netzes gehört ein Reverse-Proxy
+  mit TLS davor; er sollte `X-Forwarded-Proto: https` setzen, dann bekommt das Sitzungs-Cookie `Secure`
+  (oder `PK95_UI_SECURE_COOKIE=1`).
+- Nach fünf falschen Anmeldungen von einer Adresse innerhalb von 15 Minuten wartet die Anmeldung, bis die
+  15 Minuten um sind. Sitzungen enden nach 12 Stunden ohne Aktivität, spätestens nach 24 Stunden und bei jedem
+  Neustart des Containers.
+- Kennwörter (Administrator, Benutzer) gehen nur vom Browser zu PK95 AD, nie zurück; die Felder sind nie vorbelegt.
+  Den Offline-Beitritt für Mitgliedsserver (`POST /api/computers/odj`) gibt es nur über die API mit Token.
+- Was Core zusätzlich zeigt, weil es andere Apps braucht, fehlt hier: die Weiterleitung in PK95 DNS eintragen,
+  „PK95 Time übernehmen“ und „Als Netzlaufwerk verteilen“ aus PK95 File. Die bedingte Weiterleitung der Domäne
+  richtest du im eigenen DNS-Server ein (siehe oben unter **DNS**).
+
 ## Konfiguration
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
 | `PK95AD_TOKEN` | – | Bearer-Token der API im eigenständigen Betrieb (mindestens 32 Zeichen) |
+| `PK95_UI_PASSWORD` | – | Passwort der Oberfläche; schaltet sie ein (ab dem Release nach 1.5.1) |
+| `PK95_UI_PASSWORD_HASH` | – | stattdessen das Passwort als bcrypt-Hash (`$2b$…`); hat Vorrang vor `PK95_UI_PASSWORD` |
+| `PK95_UI_USER` | `admin` | Benutzername der Oberfläche |
+| `PK95_UI_SECURE_COOKIE` | `0` | `1`: Sitzungs-Cookie immer mit `Secure` (nur über HTTPS) |
 | `PK95AD_LISTEN` | `0.0.0.0:8389` | Adresse und Port der API |
 | `PK95AD_DNS_PORT` | `5300` | Port von Samba-DNS |
 | `PK95AD_RPC_PORTS` | `49152-49200` | Bereich der dynamischen RPC-Ports |
@@ -185,10 +291,13 @@ Endpunkte in [docs/api.md](docs/api.md) (Benutzer, Gruppen, Gruppenrichtlinien, 
 
 ## Entwicklung
 
-Reines Python 3 (nur Standardbibliothek) plus die Samba-Bindings aus Debian (`python3-samba`).
+Reines Python 3 (nur Standardbibliothek) plus die Samba-Bindings aus Debian (`python3-samba`); `python3-bcrypt` nur
+für `PK95_UI_PASSWORD_HASH`. Die Oberfläche ist das UI-Kit von PK95 Core (`ui-kit/dist` aus v1.35.0 in
+`pk95ad/web/ui`), die Seiten liegen in `pk95ad/web/pages` und `pk95ad/web/static/app.js` (docs/design.md → Web interface).
 
 ```bash
 python3 -m unittest discover -s tests -t .
+PK95_UI_PASSWORD=demo python3 tools/ui_demo.py 8390   # Oberfläche mit Beispieldaten, ohne Samba (für Screenshots)
 ```
 
 Die Unit-Tests laufen ohne Samba. Der Ende-zu-Ende-Test `tests/integration/run.py` läuft in GitHub Actions gegen
