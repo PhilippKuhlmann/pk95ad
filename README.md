@@ -4,7 +4,7 @@ Ein Active-Directory-Domänencontroller (Samba 4.22) für Heimnetz und kleine Fi
 Domäne bei, Benutzer melden sich zentral an, Gruppenrichtlinien verteilen Einstellungen, Laufwerke, Drucker und
 Verknüpfungen.
 
-Teil von PK95 – läuft eigenständig oder unter [PK95 Core](https://github.com/PhilippKuhlmann/pk95core).
+Teil von PK95 – läuft eigenständig oder unter [PK95 Core](https://github.com/PhilippKuhlmann/pk95core). Mehr auf [pk95.de](https://pk95.de/produkte/ad/).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/users-dark.png">
