@@ -6,7 +6,10 @@ this module and everything stays as it was, in Core mode too.
 
 The pages render in the browser (Alpine, ui-kit) and call the existing JSON API with the session cookie and the
 CSRF token as X-CSRF-Token; the bearer token never goes to the browser. Sessions live in memory (a restart signs
-everyone out).
+everyone out). "Angemeldet bleiben" (remember=1) keeps a session 30 days instead of until the browser closes.
+
+Passkeys (passkeys.py) need PK95_UI_URL, the HTTPS address of the interface: sign-in on the login page, the list
+on /account. Without it every passkey path answers 404 with the reason.
 """
 
 from __future__ import annotations
@@ -23,8 +26,9 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
+from . import passkeys as pk
 from .httpapi import Response
 
 log = logging.getLogger("pk95ad.ui")
@@ -39,6 +43,11 @@ MAX_SESSIONS = 200
 LOGIN_FAILURES = 5              # failed logins per client address …
 LOGIN_WINDOW = 15 * 60          # … within this window block further attempts until it has passed
 MAX_FORM = 16 * 1024            # body of POST /login and /logout
+MAX_JSON = 64 * 1024            # body of the passkey and /account requests (a credential is a few KiB)
+REMEMBER = 30 * 86400           # "Angemeldet bleiben": cookie Max-Age and the session's lifetime
+CONFIRM_WINDOW = 15 * 60        # adding and removing passkeys needs the password confirmed this recently
+CHALLENGE_TTL = 5 * 60          # a WebAuthn challenge is single-use and expires after this
+MAX_LOGIN_CHALLENGES = 1000     # pending passkey sign-ins (one per login form)
 
 APP_ID = "ad"
 APP_NAME = "AD"
@@ -124,6 +133,14 @@ class Session:
     csrf: str
     created: float
     seen: float
+    remember: bool = False                    # "Angemeldet bleiben": REMEMBER instead of SESSION_IDLE/SESSION_MAX
+    confirmed: float | None = None            # clock of the last password check (login or /account/confirm)
+    challenge: tuple | None = None            # (bytes, expires) of the pending passkey registration
+
+    def expired(self, now: float) -> bool:
+        if self.remember:
+            return now - self.created > REMEMBER
+        return now - self.seen > SESSION_IDLE or now - self.created > SESSION_MAX
 
 
 class Sessions:
@@ -138,10 +155,11 @@ class Sessions:
     def _key(sid: str) -> str:
         return hashlib.sha256(sid.encode("utf-8")).hexdigest()
 
-    def create(self, user: str) -> tuple[str, Session]:
+    def create(self, user: str, remember: bool = False, confirmed: bool = False) -> tuple[str, Session]:
+        """confirmed: signed in with the password (counts as the confirmation for passkey changes)."""
         sid = secrets.token_urlsafe(32)
         now = self._clock()
-        sess = Session(user, secrets.token_urlsafe(32), now, now)
+        sess = Session(user, secrets.token_urlsafe(32), now, now, remember, now if confirmed else None)
         with self._lock:
             self._prune(now)
             if len(self._items) >= MAX_SESSIONS:
@@ -159,7 +177,7 @@ class Sessions:
             sess = self._items.get(key)
             if sess is None:
                 return None
-            if now - sess.seen > SESSION_IDLE or now - sess.created > SESSION_MAX:
+            if sess.expired(now):
                 del self._items[key]
                 return None
             sess.seen = now
@@ -171,8 +189,7 @@ class Sessions:
                 self._items.pop(self._key(sid), None)
 
     def _prune(self, now: float) -> None:
-        for key in [k for k, s in self._items.items()
-                    if now - s.seen > SESSION_IDLE or now - s.created > SESSION_MAX]:
+        for key in [k for k, s in self._items.items() if s.expired(now)]:
             del self._items[key]
 
 
@@ -630,15 +647,68 @@ def parse_cookies(header: str | None) -> dict[str, str]:
     return out
 
 
-class Ui:
-    """Login, session, CSRF and pages. httpapi asks owns() first and api_auth() for /api/* routes."""
 
-    def __init__(self, credentials: Credentials, version: str, secure_cookie: bool = False, web: str = WEB):
+
+def body_limit(path: str) -> int:
+    """Largest body httpapi reads for a path of the interface."""
+    return MAX_JSON if path.startswith(("/login/passkey", "/account/")) else MAX_FORM
+
+
+def _inner(text: str, start: str, end: str) -> str:
+    """The text between the marker comments <!-- start … --> and <!-- end --> (markers excluded)."""
+    i = text.index("-->", text.index("<!-- " + start)) + 3
+    return text[i:text.index("<!-- " + end + " -->", i)]
+
+
+def _too_many(wait: int) -> str:
+    minutes = max(1, (wait + 59) // 60)
+    return f"Zu viele Fehlversuche. Bitte in {minutes} {'Minute' if minutes == 1 else 'Minuten'} erneut versuchen."
+
+
+class _Answer(Exception):
+    """Ends a JSON request of the interface early with {"error": message}."""
+
+    def __init__(self, status: int, message: str, headers=None):
+        super().__init__(message)
+        self.response = Response(status, {"error": message}, headers=list(headers or []))
+
+
+def _json_body(req: UiRequest) -> dict:
+    """The JSON object of a passkey or /account request ({} without a body); the 415 rule of the API."""
+    if not req.body.strip():
+        return {}
+    ctype = (req.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if ctype != "application/json":
+        raise _Answer(415, "Bitte Content-Type: application/json senden.")
+    try:
+        data = json.loads(req.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise _Answer(400, "Ungültiges JSON.") from None
+    if not isinstance(data, dict):
+        raise _Answer(400, "Der Inhalt muss ein JSON-Objekt sein.")
+    return data
+
+
+def _allow(method: str, allowed: str) -> None:
+    if method not in allowed.split(", "):
+        raise _Answer(405, "Methode nicht erlaubt.", [("Allow", allowed)])
+
+
+class Ui:
+    """Login, session, CSRF, pages and passkeys. httpapi asks owns() first and api_auth() for /api/* routes."""
+
+    def __init__(self, credentials: Credentials, version: str, secure_cookie: bool = False, web: str = WEB,
+                 passkeys: pk.Passkeys | None = None, passkeys_off: str = pk.OFF_NO_URL, clock=time.monotonic):
         self.credentials = credentials
         self.version = version
         self.secure_cookie = secure_cookie
-        self.sessions = Sessions()
-        self.limit = LoginLimit()
+        self.passkeys = passkeys            # None: every passkey path answers 404 with passkeys_off
+        self.passkeys_off = passkeys_off
+        self.clock = clock
+        self.sessions = Sessions(clock)
+        self.limit = LoginLimit(clock)
+        self._login_challenges: dict[str, tuple[bytes, float]] = {}  # SHA-256 of the login form token → challenge
+        self._challenge_lock = threading.Lock()
         self.icons = Icons(os.path.join(web, "ui", "icons.json"))
         self.static = Static(os.path.join(web, "ui"), "/ui/")
         self.static.files.update(Static(os.path.join(web, "static"), "/static/").files)
@@ -650,7 +720,7 @@ class Ui:
 
     # templates
 
-    def _nav(self, current: str) -> str:
+    def _nav(self, current: str | None) -> str:
         items = []
         for key, label, icon, _title in PAGES:
             if key == current:
@@ -670,6 +740,12 @@ class Ui:
                 + f'<span class="flex-1 text-left truncate ml-3">{esc(label)}</span></a></li>')
         return "\n".join(items)
 
+    def _page(self, layout: str, current: str | None, content: str, title: str) -> str:
+        text = _region(layout, "PK95:NAV", "/PK95:NAV", self._nav(current))
+        text = _region(text, "PK95:CONTENT", "/PK95:CONTENT", content)
+        return fill(text, {"__APP_ID__": APP_ID, "__APP_NAME__": APP_NAME, "__VERSION__": esc(self.version),
+                           "__TITLE__": esc(title)})
+
     def _build_pages(self, web: str) -> dict[str, str]:
         with open(os.path.join(web, "templates", "layout.html"), encoding="utf-8") as fh:
             layout = fh.read()
@@ -679,18 +755,17 @@ class Ui:
         pages = {}
         for key, _label, _icon, title in PAGES:
             with open(os.path.join(web, "pages", key + ".html"), encoding="utf-8") as fh:
-                content = macros.expand(fh.read())
-            text = _region(layout, "PK95:NAV", "/PK95:NAV", self._nav(key))
-            text = _region(text, "PK95:CONTENT", "/PK95:CONTENT", content)
-            pages[key] = fill(text, {"__APP_ID__": APP_ID, "__APP_NAME__": APP_NAME, "__VERSION__": esc(self.version),
-                                     "__TITLE__": esc(title)})
+                pages[key] = self._page(layout, key, macros.expand(fh.read()), title)
+        # /account (user menu → "Passkeys"): the content of the kit's account.html as it is
+        with open(os.path.join(web, "templates", "account.html"), encoding="utf-8") as fh:
+            pages["account"] = self._page(layout, None, _inner(fh.read(), "PK95:CONTENT", "/PK95:CONTENT"), "Passkeys")
         return pages
 
     # requests
 
     def owns(self, path: str) -> bool:
-        return (path in ("/", "/login", "/logout") or path.startswith("/ui/") or path.startswith("/static/")
-                or path[1:] in self._pages)
+        return (path in ("/", "/login", "/logout", "/login/passkey", "/login/passkey/options")
+                or path.startswith(("/ui/", "/static/", "/account/")) or path[1:] in self._pages)
 
     def session(self, headers) -> Session | None:
         return self.sessions.get(parse_cookies(headers.get("Cookie")).get(SESSION_COOKIE))
@@ -713,6 +788,13 @@ class Ui:
             if hit is None:
                 return Response(404, {"error": "Nicht gefunden."})
             return Response(200, hit[0], hit[1])
+        try:
+            if req.path in ("/login/passkey", "/login/passkey/options"):
+                return self._passkey_login(req)
+            if req.path.startswith("/account/"):
+                return self._account(req)
+        except _Answer as answer:
+            return answer.response
         if req.path == "/login":
             if req.method == "POST":
                 return self._login_post(req)
@@ -746,6 +828,13 @@ class Ui:
             parts.append("Secure")
         return ("Set-Cookie", "; ".join(parts))
 
+    def _signed_in(self, req: UiRequest, remember: bool, password: bool) -> tuple[list, str]:
+        """A new session: its cookie (Max-Age only with "Angemeldet bleiben") and the cleared login cookie."""
+        sid, _sess = self.sessions.create(self.credentials.user, remember, confirmed=password)
+        secure = self._secure(req)
+        return [self._cookie(SESSION_COOKIE, sid, "/", REMEMBER if remember else None, secure),
+                self._cookie(LOGIN_COOKIE, "", "/login", 0, secure)], sid
+
     def _secure(self, req: UiRequest) -> bool:
         return self.secure_cookie or (req.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https"
 
@@ -754,7 +843,8 @@ class Ui:
         return Response(303, None, headers=[("Location", location)] + (headers or []))
 
     def _login_page(self, req: UiRequest, status: int = 200, error: str = "", username: str = "") -> Response:
-        """The login form with a fresh token (double submit: the same value in a cookie for /login only)."""
+        """The login form with a fresh token (double submit: the same value in a cookie for /login only; the
+        passkey sign-in below the form sends it as X-CSRF-Token)."""
         token = secrets.token_urlsafe(32)
         text = self._login
         if error:
@@ -770,24 +860,21 @@ class Ui:
         username = (form.get("username") or [""])[-1][:256]
         password = (form.get("password") or [""])[-1][:1024]
         token = (form.get("csrf_token") or [""])[-1]
+        remember = (form.get("remember") or [""])[-1].strip().lower() in ("1", "on", "true", "yes")
         expected = req.cookies.get(LOGIN_COOKIE, "")
         if not token or not expected or not hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
             return self._login_page(req, 403, "Die Anmeldung ist abgelaufen. Bitte erneut versuchen.", username)
         wait = self.limit.blocked_for(req.client)
         if wait:
-            minutes = max(1, (wait + 59) // 60)
-            return self._login_page(req, 429, f"Zu viele Fehlversuche. Bitte in {minutes} "
-                                    f"{'Minute' if minutes == 1 else 'Minuten'} erneut versuchen.", username)
+            return self._login_page(req, 429, _too_many(wait), username)
         if not self.credentials.check(username, password):
             self.limit.failed(req.client)
             log.warning("failed login for %r from %s", username[:64], req.client)
             return self._login_page(req, 401, "Benutzername oder Passwort ist falsch.", username)
         self.limit.succeeded(req.client)
-        sid, _sess = self.sessions.create(self.credentials.user)
-        log.info("login of %s from %s", self.credentials.user, req.client)
-        secure = self._secure(req)
-        return self._redirect("/domain", [self._cookie(SESSION_COOKIE, sid, "/", None, secure),
-                                          self._cookie(LOGIN_COOKIE, "", "/login", 0, secure)])
+        cookies, _sid = self._signed_in(req, remember, password=True)
+        log.info("login of %s from %s%s", self.credentials.user, req.client, " (remember)" if remember else "")
+        return self._redirect("/domain", cookies)
 
     def _logout(self, req: UiRequest) -> Response:
         sid = req.cookies.get(SESSION_COOKIE)
@@ -801,10 +888,139 @@ class Ui:
         self.sessions.drop(sid)
         return self._redirect("/login", [self._cookie(SESSION_COOKIE, "", "/", 0, self._secure(req))])
 
+    # passkey sign-in (login page)
 
-def from_env(env, version: str) -> Ui | None:
+    def _passkey_login(self, req: UiRequest) -> Response:
+        """GET /login/passkey/options and POST /login/passkey {credential, remember}. The challenge belongs to
+        the login form: the double-submit token (cookie for /login plus X-CSRF-Token) is the key."""
+        if self.passkeys is None:
+            return Response(404, {"error": self.passkeys_off})
+        options = req.path == "/login/passkey/options"
+        _allow(req.method, "GET, HEAD" if options else "POST")
+        token = req.cookies.get(LOGIN_COOKIE, "")
+        given = req.headers.get("X-CSRF-Token") or ""
+        if not token or not hmac.compare_digest(given.encode("utf-8"), token.encode("utf-8")):
+            return Response(403, {"error": "Die Anmeldung ist abgelaufen. Bitte lade die Seite neu."})
+        key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        if options:
+            opts, challenge = self.passkeys.login_options()
+            self._put_login_challenge(key, challenge)
+            return Response(200, {"options": opts})
+        data = _json_body(req)
+        wait = self.limit.blocked_for(req.client)
+        if wait:
+            return Response(429, {"error": _too_many(wait)})
+        challenge = self._take_login_challenge(key)
+        try:
+            if challenge is None:
+                raise pk.PasskeyError("Die Anfrage ist abgelaufen. Bitte versuche es noch einmal.")
+            entry = self.passkeys.verify_login(data.get("credential"), challenge)
+        except pk.PasskeyError as exc:
+            self.limit.failed(req.client)
+            log.warning("failed passkey sign-in from %s", req.client)
+            return Response(422, {"error": str(exc)})
+        self.limit.succeeded(req.client)
+        remember = data.get("remember") in (True, 1, "1", "true", "on")
+        cookies, _sid = self._signed_in(req, remember, password=False)
+        log.info("passkey login of %s from %s (passkey %r)%s", self.credentials.user, req.client,
+                 entry.get("name", ""), " (remember)" if remember else "")
+        return Response(200, {"redirect": "/"}, headers=cookies)
+
+    def _put_login_challenge(self, key: str, challenge: bytes) -> None:
+        now = self.clock()
+        with self._challenge_lock:
+            for k in [k for k, (_c, expires) in self._login_challenges.items() if expires <= now]:
+                del self._login_challenges[k]
+            if len(self._login_challenges) >= MAX_LOGIN_CHALLENGES and key not in self._login_challenges:
+                del self._login_challenges[min(self._login_challenges, key=lambda k: self._login_challenges[k][1])]
+            self._login_challenges[key] = (challenge, now + CHALLENGE_TTL)
+
+    def _take_login_challenge(self, key: str) -> bytes | None:
+        """Single use: gone after this, whatever the answer."""
+        with self._challenge_lock:
+            item = self._login_challenges.pop(key, None)
+        if item is None or item[1] <= self.clock():
+            return None
+        return item[0]
+
+    # /account/*: the passkeys of the signed-in user
+
+    def _account(self, req: UiRequest) -> Response:
+        path = req.path
+        prefix = "/account/passkeys/"
+        if path not in ("/account/passkeys", "/account/passkeys/options", "/account/confirm") and not (
+                path.startswith(prefix) and len(path) > len(prefix) and "/" not in path[len(prefix):]):
+            return Response(404, {"error": "Nicht gefunden."})
+        if self.passkeys is None:
+            return Response(404, {"error": self.passkeys_off})
+        sess = self.sessions.get(req.cookies.get(SESSION_COOKIE))
+        if sess is None:
+            return Response(401, {"error": "Nicht angemeldet."})
+        given = req.headers.get("X-CSRF-Token") or ""
+        if not hmac.compare_digest(given.encode("utf-8"), sess.csrf.encode("utf-8")):
+            return Response(403, {"error": "Ungültiges CSRF-Token."})
+        method = "GET" if req.method == "HEAD" else req.method
+        store = self.passkeys.store
+        if path == "/account/confirm":
+            _allow(method, "POST")
+            return self._confirm(req, sess)
+        if path == "/account/passkeys":
+            _allow(method, "GET, HEAD, POST")
+            if method == "GET":
+                return Response(200, [pk.public(c) for c in store.credentials()])
+            return self._add(req, sess)
+        if path == "/account/passkeys/options":
+            _allow(method, "GET, HEAD")
+            self._need_confirmed(sess)
+            opts, challenge = self.passkeys.register_options(sess.user)
+            sess.challenge = (challenge, self.clock() + CHALLENGE_TTL)
+            return Response(200, {"options": opts})
+        _allow(method, "DELETE")
+        self._need_confirmed(sess)
+        cred_id = unquote(path[len(prefix):])
+        entry = store.find(cred_id)
+        if entry is None or not store.remove(cred_id):
+            return Response(404, {"error": "Diesen Passkey gibt es nicht (mehr)."})
+        log.info("passkey %r of %s removed from %s", entry.get("name", ""), sess.user, req.client)
+        return Response(204)
+
+    def _need_confirmed(self, sess: Session) -> None:
+        """Adding and removing: the password within CONFIRM_WINDOW (a password login counts, a passkey login not)."""
+        if sess.confirmed is None or self.clock() - sess.confirmed > CONFIRM_WINDOW:
+            raise _Answer(423, "Bitte bestätige zuerst dein Passwort.")
+
+    def _confirm(self, req: UiRequest, sess: Session) -> Response:
+        data = _json_body(req)
+        wait = self.limit.blocked_for(req.client)
+        if wait:
+            return Response(429, {"error": _too_many(wait)})
+        password = data.get("password")
+        if not isinstance(password, str) or not self.credentials.check(self.credentials.user, password[:1024]):
+            self.limit.failed(req.client)
+            log.warning("failed password confirmation of %s from %s", sess.user, req.client)
+            return Response(422, {"error": "Das Passwort ist falsch."})
+        self.limit.succeeded(req.client)
+        sess.confirmed = self.clock()
+        return Response(204)
+
+    def _add(self, req: UiRequest, sess: Session) -> Response:
+        self._need_confirmed(sess)
+        data = _json_body(req)
+        challenge, sess.challenge = sess.challenge, None  # single use, whatever the answer
+        try:
+            name = pk.clean_name(data.get("name"))
+            if challenge is None or challenge[1] <= self.clock():
+                raise pk.PasskeyError("Die Anfrage ist abgelaufen. Bitte versuche es noch einmal.")
+            entry = self.passkeys.verify_register(data.get("credential"), challenge[0], name)
+        except pk.PasskeyError as exc:
+            return Response(422, {"error": str(exc)})
+        log.info("passkey %r added for %s from %s", name, sess.user, req.client)
+        return Response(201, pk.public(entry))
+
+
+def from_env(env, version: str, data_dir: str | None = None) -> Ui | None:
     """The interface when PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH is set, else None (UiConfigError when the
-    settings are unusable)."""
+    settings are unusable). Passkeys with PK95_UI_URL (https), stored in data_dir."""
     password = env.get("PK95_UI_PASSWORD", "")
     password_hash = env.get("PK95_UI_PASSWORD_HASH", "").strip()
     if not password and not password_hash:
@@ -814,4 +1030,7 @@ def from_env(env, version: str) -> Ui | None:
         password = ""
     user = env.get("PK95_UI_USER", "").strip() or "admin"
     secure = env.get("PK95_UI_SECURE_COOKIE", "").strip().lower() in ("1", "true", "yes", "on")
-    return Ui(Credentials(user, password, password_hash), version, secure)
+    credentials = Credentials(user, password, password_hash)
+    data_dir = data_dir or env.get("PK95AD_DATA_DIR", "") or "/var/lib/pk95ad"
+    passkeys, off = pk.setup(env.get("PK95_UI_URL", ""), data_dir)
+    return Ui(credentials, version, secure, passkeys=passkeys, passkeys_off=off)

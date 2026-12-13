@@ -23,7 +23,7 @@ def main() -> int:
                     httpapi.MIN_TOKEN)
     # web interface: only with PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH (ui.py)
     try:
-        web = ui.from_env(os.environ, VERSION)
+        web = ui.from_env(os.environ, VERSION, cfg.data_dir)
     except (ui.UiConfigError, OSError) as exc:
         log.error("web interface: %s", exc)
         return 2
@@ -39,7 +39,8 @@ def main() -> int:
     signal.signal(signal.SIGINT, stop)
     log.info("PK95 AD %s listening on %s:%d (core mode: %s, state: %s, web interface: %s)", VERSION,
              cfg.listen_host, cfg.listen_port, cfg.core_mode, app.state(),
-             f"on, user {web.credentials.user}" if web else "off")
+             (f"on, user {web.credentials.user}, passkeys {'on for ' + web.passkeys.rp_id if web.passkeys else 'off'}"
+              if web else "off"))
     try:
         server.serve_forever()
     finally:

@@ -160,10 +160,12 @@ Ohne Core kann PK95 AD seine Seiten selbst zeigen, im Design von PK95 Core: Dom�
 Benutzer, Gruppen, Computer, Organisationseinheiten, Gruppenrichtlinien (mit Netzlaufwerken, Druckern,
 Verknüpfungen und lokalen Gruppen), DNS und Anmeldeskripte. Die Oberfläche ist nur aktiv, wenn
 `PK95_UI_PASSWORD` oder `PK95_UI_PASSWORD_HASH` gesetzt ist; sonst bleibt alles wie oben (nur die API). Sie läuft
-auf demselben Port wie die API (8389), Anmeldung mit `PK95_UI_USER` (Standard `admin`) und dem Passwort.
+auf demselben Port wie die API (8389), Anmeldung mit `PK95_UI_USER` (Standard `admin`) und dem Passwort, oder mit
+einem Passkey, sobald `PK95_UI_URL` die HTTPS-Adresse der Oberfläche nennt (siehe
+[Passkeys und „Angemeldet bleiben“](#passkeys-und-angemeldet-bleiben)).
 
-> Die Oberfläche gibt es ab dem nächsten Release nach 1.5.1; `1.6.0` in den Beispielen steht für dieses Release.
-> Bis dahin enthält nur das Image `:main` die Oberfläche.
+> Die Oberfläche gibt es seit 1.6.0, Passkeys und „Angemeldet bleiben“ ab 1.7.0; `1.7.0` in den Beispielen steht
+> für dieses Release. Bis dahin enthält nur das Image `:main` die Passkeys.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ui-users-dark.png">
@@ -192,7 +194,15 @@ Die Domäne mit Diensten, Uhrzeit und Zeitservern; vor der Einrichtung steht hie
   <img alt="PK95 AD eigenständig: Anmeldung" src="docs/screenshots/ui-login-light.png">
 </picture>
 
-Die Anmeldung der Oberfläche.
+Die Anmeldung der Oberfläche: Passwort mit „Angemeldet bleiben“, darunter „Mit Passkey anmelden“ (nur mit
+`PK95_UI_URL`).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ui-account-dark.png">
+  <img alt="PK95 AD eigenständig: Passkeys des Benutzers der Oberfläche" src="docs/screenshots/ui-account-light.png">
+</picture>
+
+Die Passkeys im Benutzermenü unter **Passkeys**: anlegen, mit Anbieter, Anlage und letzter Nutzung, entfernen.
 
 **docker run**
 
@@ -200,26 +210,30 @@ Die Anmeldung der Oberfläche.
 docker run -d --name pk95-ad --restart unless-stopped --network host \
   -e PK95_UI_USER=admin \
   -e PK95_UI_PASSWORD='bitte-ein-langes-passwort-waehlen' \
+  -e PK95_UI_URL=https://ad.example.com \
   -e PK95AD_TOKEN=bitte-durch-mindestens-32-zufaellige-zeichen-ersetzen \
   -e TZ=Europe/Berlin \
   -v ad_samba:/var/lib/samba -v ad_config:/etc/samba -v ad_data:/var/lib/pk95ad \
-  ghcr.io/philippkuhlmann/pk95-ad:1.6.0
+  ghcr.io/philippkuhlmann/pk95-ad:1.7.0
 ```
 
-Danach `http://192.0.2.10:8389/` öffnen (die Adresse des Hosts), anmelden und unter **Domäne** den Assistenten
-**Domäne einrichten** ausfüllen (Felder wie oben unter „Installation über PK95 Core“).
+Danach `https://ad.example.com/` (über den Reverse-Proxy, siehe unten) oder `http://192.0.2.10:8389/` öffnen (die
+Adresse des Hosts; dort ohne Passkeys), anmelden und unter **Domäne** den Assistenten **Domäne einrichten**
+ausfüllen (Felder wie oben unter „Installation über PK95 Core“). `PK95_UI_URL` ist optional: ohne sie gibt es nur
+die Anmeldung mit Passwort.
 
 **compose.yaml**
 
 ```yaml
 services:
   ad:
-    image: ghcr.io/philippkuhlmann/pk95-ad:1.6.0
+    image: ghcr.io/philippkuhlmann/pk95-ad:1.7.0
     container_name: pk95-ad
     restart: unless-stopped
     network_mode: host
     environment:
       PK95_UI_USER: admin
+      PK95_UI_URL: "https://ad.example.com"   # HTTPS-Adresse der Oberfläche: schaltet Passkeys ein (optional)
       # entweder das Passwort im Klartext …
       PK95_UI_PASSWORD: "bitte-ein-langes-passwort-waehlen"
       # … oder als bcrypt-Hash (dann PK95_UI_PASSWORD weglassen; $ in compose als $$ schreiben):
@@ -241,14 +255,41 @@ volumes:
 Einen bcrypt-Hash erzeugt z. B. `htpasswd -nbBC 12 admin 'passwort' | cut -d: -f2` (Paket `apache2-utils`) oder
 `python3 -c 'import bcrypt; print(bcrypt.hashpw(b"passwort", bcrypt.gensalt()).decode())'`.
 
+### Passkeys und „Angemeldet bleiben“
+
+**Passkeys** (Fingerabdruck, Gesicht oder Geräte-PIN statt Passwort) gehören zu genau einer HTTPS-Adresse. Die
+Oberfläche selbst spricht nur HTTP auf Port 8389; für Passkeys gehört deshalb ein Reverse-Proxy mit TLS davor, und
+`PK95_UI_URL` nennt dessen Adresse, z. B. `https://ad.example.com`. Ein Beispiel mit Caddy (holt das Zertifikat selbst
+und setzt `X-Forwarded-Proto`):
+
+```
+ad.example.com {
+    reverse_proxy 192.0.2.10:8389
+}
+```
+
+- Ohne `PK95_UI_URL`, mit einer `http://`-Adresse oder mit einer IP-Adresse gibt es keine Passkeys: Die Anmeldeseite
+  zeigt dann keinen Passkey-Knopf, die Seite **Passkeys** sagt, warum. Die Anmeldung mit Passwort bleibt immer.
+- Anlegen: anmelden, im Benutzermenü **Passkeys** öffnen, einen Namen vergeben (z. B. „MacBook“), **Passkey
+  hinzufügen**. Anlegen und Entfernen fragen nach dem Passwort, wenn die letzte Eingabe länger als 15 Minuten her ist
+  (eine Anmeldung per Passkey zählt dafür nicht).
+- Anmelden: **Mit Passkey anmelden** unter dem Formular, oder der Browser schlägt den Passkey schon im Feld
+  Benutzername vor. Fehlversuche zählen wie falsche Passwörter.
+- Die Passkeys liegen im Volume `ad_data` (`/var/lib/pk95ad/ui-passkeys.json`, nur für root lesbar): öffentliche
+  Schlüssel, Zähler, Namen, keine Geheimnisse. Wer `PK95_UI_URL` auf eine andere Domain ändert, muss die Passkeys
+  neu anlegen.
+
+**„Angemeldet bleiben“** beim Anmelden (mit Passwort oder Passkey) hält die Sitzung 30 Tage, auch über das Schließen
+des Browsers hinaus. Ohne den Haken endet sie mit dem Browser, nach 12 Stunden ohne Aktivität oder spätestens nach
+24 Stunden. Ein Neustart des Containers (auch ein Update) meldet alle ab.
+
 Gut zu wissen:
 
 - Die Oberfläche spricht unverschlüsselt HTTP. Außerhalb eines vertrauenswürdigen Netzes gehört ein Reverse-Proxy
-  mit TLS davor; er sollte `X-Forwarded-Proto: https` setzen, dann bekommt das Sitzungs-Cookie `Secure`
-  (oder `PK95_UI_SECURE_COOKIE=1`).
-- Nach fünf falschen Anmeldungen von einer Adresse innerhalb von 15 Minuten wartet die Anmeldung, bis die
-  15 Minuten um sind. Sitzungen enden nach 12 Stunden ohne Aktivität, spätestens nach 24 Stunden und bei jedem
-  Neustart des Containers.
+  mit TLS davor (für Passkeys ohnehin); er sollte `X-Forwarded-Proto: https` setzen, dann bekommt das
+  Sitzungs-Cookie `Secure` (oder `PK95_UI_SECURE_COOKIE=1`).
+- Nach fünf falschen Anmeldungen (Passwort, Passkey oder Passwortabfrage unter **Passkeys**) von einer Adresse
+  innerhalb von 15 Minuten wartet die Anmeldung, bis die 15 Minuten um sind.
 - Kennwörter (Administrator, Benutzer) gehen nur vom Browser zu PK95 AD, nie zurück; die Felder sind nie vorbelegt.
   Den Offline-Beitritt für Mitgliedsserver (`POST /api/computers/odj`) gibt es nur über die API mit Token.
 - Was Core zusätzlich zeigt, weil es andere Apps braucht, fehlt hier: die Weiterleitung in PK95 DNS eintragen,
@@ -260,9 +301,10 @@ Gut zu wissen:
 | Variable | Standard | Bedeutung |
 |---|---|---|
 | `PK95AD_TOKEN` | – | Bearer-Token der API im eigenständigen Betrieb (mindestens 32 Zeichen) |
-| `PK95_UI_PASSWORD` | – | Passwort der Oberfläche; schaltet sie ein (ab dem Release nach 1.5.1) |
+| `PK95_UI_PASSWORD` | – | Passwort der Oberfläche; schaltet sie ein (ab 1.6.0) |
 | `PK95_UI_PASSWORD_HASH` | – | stattdessen das Passwort als bcrypt-Hash (`$2b$…`); hat Vorrang vor `PK95_UI_PASSWORD` |
 | `PK95_UI_USER` | `admin` | Benutzername der Oberfläche |
+| `PK95_UI_URL` | – | HTTPS-Adresse der Oberfläche hinter dem Reverse-Proxy, z. B. `https://ad.example.com`; schaltet Passkeys ein (ab 1.7.0) |
 | `PK95_UI_SECURE_COOKIE` | `0` | `1`: Sitzungs-Cookie immer mit `Secure` (nur über HTTPS) |
 | `PK95AD_LISTEN` | `0.0.0.0:8389` | Adresse und Port der API |
 | `PK95AD_DNS_PORT` | `5300` | Port von Samba-DNS |
@@ -292,10 +334,13 @@ Gut zu wissen:
 ## Entwicklung
 
 Reines Python 3 (nur Standardbibliothek) plus die Samba-Bindings aus Debian (`python3-samba`); `python3-bcrypt` nur
-für `PK95_UI_PASSWORD_HASH`. Die Oberfläche ist das UI-Kit von PK95 Core (`ui-kit/dist` aus v1.35.0 in
-`pk95ad/web/ui`), die Seiten liegen in `pk95ad/web/pages` und `pk95ad/web/static/app.js` (docs/design.md → Web interface).
+für `PK95_UI_PASSWORD_HASH`, `webauthn` 2.2.0 (py_webauthn, mit `python3-cryptography`, `python3-cbor2`,
+`python3-asn1crypto` und `python3-openssl` aus Debian) nur für die Passkeys. Die Oberfläche ist das UI-Kit von PK95
+Core (`ui-kit/dist` aus v1.38.0 in `pk95ad/web/ui`), die Seiten liegen in `pk95ad/web/pages` und
+`pk95ad/web/static/app.js` (docs/design.md → Web interface).
 
 ```bash
+pip install pyflakes bcrypt webauthn==2.2.0   # optional: Lint, Tests von bcrypt und der Passkeys (wie die CI)
 python3 -m unittest discover -s tests -t .
 PK95_UI_PASSWORD=demo python3 tools/ui_demo.py 8390   # Oberfläche mit Beispieldaten, ohne Samba (für Screenshots)
 ```

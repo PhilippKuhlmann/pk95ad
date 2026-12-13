@@ -137,7 +137,10 @@ class UiTest(unittest.TestCase):
         html = data.decode()
         self.assertIn("PK95 AD", html)
         self.assertIn('href="/ui/pk95.css"', html)
-        self.assertNotIn('role="alert"', html)  # no error block before a failed login
+        self.assertNotIn("bg-red-50", html)  # no error block before a failed login
+        self.assertIn('autocomplete="username webauthn"', html)
+        self.assertIn('name="remember" value="1"', html)
+        self.assertIn("Mit Passkey anmelden", html)
         self.assertNotRegex(html, r"__[A-Z_]+__")
 
     def test_login_ok(self):
