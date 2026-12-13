@@ -280,8 +280,11 @@ ad.example.com {
   neu anlegen.
 
 **„Angemeldet bleiben“** beim Anmelden (mit Passwort oder Passkey) hält die Sitzung 30 Tage, auch über das Schließen
-des Browsers hinaus. Ohne den Haken endet sie mit dem Browser, nach 12 Stunden ohne Aktivität oder spätestens nach
-24 Stunden. Ein Neustart des Containers (auch ein Update) meldet alle ab.
+des Browsers und Neustarts oder Updates des Containers hinaus. PK95 AD merkt sich dafür in `ad_data`
+(`/var/lib/pk95ad/ui-sessions.json`, nur für root lesbar) nur einen Hash des Sitzungs-Cookies, nie das Cookie selbst.
+Ändern sich `PK95_UI_USER`, `PK95_UI_PASSWORD` oder `PK95_UI_PASSWORD_HASH`, sind diese Sitzungen beim nächsten
+Start abgemeldet; Abmelden beendet sie sofort. Ohne den Haken endet die Sitzung mit dem Browser, nach 12 Stunden
+ohne Aktivität, spätestens nach 24 Stunden und bei einem Neustart des Containers.
 
 Gut zu wissen:
 

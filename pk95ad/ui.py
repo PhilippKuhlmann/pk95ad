@@ -6,7 +6,8 @@ this module and everything stays as it was, in Core mode too.
 
 The pages render in the browser (Alpine, ui-kit) and call the existing JSON API with the session cookie and the
 CSRF token as X-CSRF-Token; the bearer token never goes to the browser. Sessions live in memory (a restart signs
-everyone out). "Angemeldet bleiben" (remember=1) keeps a session 30 days instead of until the browser closes.
+everyone out), except those with "Angemeldet bleiben" (remember=1): they last 30 days and are also kept in
+<data dir>/ui-sessions.json, so they survive a restart (only the SHA-256 of the cookie, never the cookie itself).
 
 Passkeys (passkeys.py) need PK95_UI_URL, the HTTPS address of the interface: sign-in on the login page, the list
 on /account. Without it every passkey path answers 404 with the reason.
@@ -14,6 +15,7 @@ on /account. Without it every passkey path answers 404 with the reason.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import html
@@ -30,6 +32,7 @@ from urllib.parse import parse_qs, unquote
 
 from . import passkeys as pk
 from .httpapi import Response
+from .store import load_json, save_json
 
 log = logging.getLogger("pk95ad.ui")
 
@@ -48,6 +51,8 @@ REMEMBER = 30 * 86400           # "Angemeldet bleiben": cookie Max-Age and the s
 CONFIRM_WINDOW = 15 * 60        # adding and removing passkeys needs the password confirmed this recently
 CHALLENGE_TTL = 5 * 60          # a WebAuthn challenge is single-use and expires after this
 MAX_LOGIN_CHALLENGES = 1000     # pending passkey sign-ins (one per login form)
+SESSIONS_FILE = "ui-sessions.json"  # the remembered sessions in the data directory
+ACCOUNT_ROUNDS = 200_000        # PBKDF2 rounds of the account fingerprint in SESSIONS_FILE
 
 APP_ID = "ad"
 APP_NAME = "AD"
@@ -110,6 +115,13 @@ class Credentials:
         elif not self._plain:
             raise UiConfigError("the interface needs PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH")
 
+    def fingerprint(self, salt: bytes) -> bytes:
+        """Changes with PK95_UI_USER, PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH: stored next to the remembered
+        sessions, a change of the account signs them out. Salted and slow (PBKDF2), so the file is no fast way to
+        test password guesses."""
+        material = (b"hash:" + self._hash) if self._hash else (b"plain:" + self._plain)
+        return hashlib.pbkdf2_hmac("sha256", self.user.encode("utf-8") + b"\0" + material, salt, ACCOUNT_ROUNDS)
+
     def check(self, user: str, password: str) -> bool:
         """Constant time for user and password; both are always checked."""
         user_ok = hmac.compare_digest(hashlib.sha256(user.encode("utf-8")).digest(),
@@ -143,29 +155,97 @@ class Session:
         return now - self.seen > SESSION_IDLE or now - self.created > SESSION_MAX
 
 
-class Sessions:
-    """In memory, keyed by the SHA-256 of the cookie value."""
+def csrf_for(sid: str) -> str:
+    """The CSRF token of a session, derived from its cookie value: nothing of it needs to be stored, and the token
+    (which pages show) reveals nothing about the cookie."""
+    digest = hmac.new(sid.encode("utf-8"), b"pk95ad csrf", hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
-    def __init__(self, clock=time.monotonic):
+
+class Sessions:
+    """In memory, keyed by the SHA-256 of the cookie value. With persist(), the remembered sessions are also kept in a
+    file (key, user, created; 0600, replaced atomically) and loaded again after a restart."""
+
+    def __init__(self, clock=time.time):
         self._items: dict[str, Session] = {}
         self._lock = threading.Lock()
         self._clock = clock
+        self._path = ""
+        self._salt = b""
+        self._account = b""
 
     @staticmethod
     def _key(sid: str) -> str:
         return hashlib.sha256(sid.encode("utf-8")).hexdigest()
 
+    def persist(self, path: str, fingerprint) -> None:
+        """Load the remembered sessions of path and keep it current from now on. fingerprint(salt) identifies the
+        account: sessions saved for another user or password are dropped."""
+        data = load_json(path, None)
+        if data is not None and not isinstance(data, dict):
+            log.warning("web interface: %s is unreadable, starting without remembered sessions", path)
+            data = {}
+        try:
+            salt = base64.b64decode(str((data or {}).get("salt", "")), validate=True)
+        except ValueError:
+            salt = b""
+        if len(salt) < 16:
+            salt = secrets.token_bytes(16)
+        account = fingerprint(salt)
+        now = self._clock()
+        changed = False
+        with self._lock:
+            self._path, self._salt, self._account = path, salt, account
+            if data is None:
+                return  # no file yet: written with the first remembered session
+            saved = data.get("sessions") if isinstance(data.get("sessions"), list) else []
+            stored = str(data.get("account", ""))
+            if saved and not hmac.compare_digest(stored.encode("ascii", "replace"),
+                                                 base64.b64encode(account)):
+                log.info("web interface: the account changed, remembered sessions signed out")
+                saved, changed = [], True
+            for item in saved:
+                key = item.get("key") if isinstance(item, dict) else None
+                created = item.get("created") if isinstance(item, dict) else None
+                user = item.get("user") if isinstance(item, dict) else None
+                if (not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key)
+                        or not isinstance(created, (int, float)) or not isinstance(user, str)):
+                    changed = True
+                    continue
+                sess = Session(user, "", float(created), now, remember=True)
+                if sess.expired(now):
+                    changed = True
+                    continue
+                self._items[key] = sess
+            if changed or data.get("salt") is None:
+                self._save_locked()
+
+    def _save_locked(self) -> None:
+        if not self._path:
+            return
+        now = self._clock()
+        saved = [{"key": k, "user": s.user, "created": int(s.created)}
+                 for k, s in self._items.items() if s.remember and not s.expired(now)]
+        data = {"salt": base64.b64encode(self._salt).decode("ascii"),
+                "account": base64.b64encode(self._account).decode("ascii"), "sessions": saved}
+        try:
+            save_json(self._path, data)
+        except OSError as exc:
+            log.error("web interface: cannot save the remembered sessions: %s", exc)
+
     def create(self, user: str, remember: bool = False, confirmed: bool = False) -> tuple[str, Session]:
         """confirmed: signed in with the password (counts as the confirmation for passkey changes)."""
         sid = secrets.token_urlsafe(32)
         now = self._clock()
-        sess = Session(user, secrets.token_urlsafe(32), now, now, remember, now if confirmed else None)
+        sess = Session(user, csrf_for(sid), now, now, remember, now if confirmed else None)
         with self._lock:
-            self._prune(now)
+            changed = self._prune(now) or remember
             if len(self._items) >= MAX_SESSIONS:
                 oldest = min(self._items, key=lambda k: self._items[k].seen)
-                del self._items[oldest]
+                changed = self._items.pop(oldest).remember or changed
             self._items[self._key(sid)] = sess
+            if changed:
+                self._save_locked()
         return sid, sess
 
     def get(self, sid: str | None) -> Session | None:
@@ -179,18 +259,27 @@ class Sessions:
                 return None
             if sess.expired(now):
                 del self._items[key]
+                if sess.remember:
+                    self._save_locked()
                 return None
+            if not sess.csrf:
+                sess.csrf = csrf_for(sid)  # loaded from the file: the token comes from the cookie again
             sess.seen = now
             return sess
 
     def drop(self, sid: str | None) -> None:
         if sid:
             with self._lock:
-                self._items.pop(self._key(sid), None)
+                sess = self._items.pop(self._key(sid), None)
+                if sess is not None and sess.remember:
+                    self._save_locked()
 
-    def _prune(self, now: float) -> None:
+    def _prune(self, now: float) -> bool:
+        """Drop expired sessions; True when a remembered one was among them (the file needs writing)."""
+        removed = False
         for key in [k for k, s in self._items.items() if s.expired(now)]:
-            del self._items[key]
+            removed = self._items.pop(key).remember or removed
+        return removed
 
 
 class LoginLimit:
@@ -698,7 +787,8 @@ class Ui:
     """Login, session, CSRF, pages and passkeys. httpapi asks owns() first and api_auth() for /api/* routes."""
 
     def __init__(self, credentials: Credentials, version: str, secure_cookie: bool = False, web: str = WEB,
-                 passkeys: pk.Passkeys | None = None, passkeys_off: str = pk.OFF_NO_URL, clock=time.monotonic):
+                 passkeys: pk.Passkeys | None = None, passkeys_off: str = pk.OFF_NO_URL, clock=time.time,
+                 data_dir: str | None = None):
         self.credentials = credentials
         self.version = version
         self.secure_cookie = secure_cookie
@@ -706,6 +796,8 @@ class Ui:
         self.passkeys_off = passkeys_off
         self.clock = clock
         self.sessions = Sessions(clock)
+        if data_dir:  # remembered sessions survive a restart
+            self.sessions.persist(os.path.join(data_dir, SESSIONS_FILE), credentials.fingerprint)
         self.limit = LoginLimit(clock)
         self._login_challenges: dict[str, tuple[bytes, float]] = {}  # SHA-256 of the login form token → challenge
         self._challenge_lock = threading.Lock()
@@ -1020,7 +1112,7 @@ class Ui:
 
 def from_env(env, version: str, data_dir: str | None = None) -> Ui | None:
     """The interface when PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH is set, else None (UiConfigError when the
-    settings are unusable). Passkeys with PK95_UI_URL (https), stored in data_dir."""
+    settings are unusable). Passkeys with PK95_UI_URL (https) and the remembered sessions are stored in data_dir."""
     password = env.get("PK95_UI_PASSWORD", "")
     password_hash = env.get("PK95_UI_PASSWORD_HASH", "").strip()
     if not password and not password_hash:
@@ -1033,4 +1125,4 @@ def from_env(env, version: str, data_dir: str | None = None) -> Ui | None:
     credentials = Credentials(user, password, password_hash)
     data_dir = data_dir or env.get("PK95AD_DATA_DIR", "") or "/var/lib/pk95ad"
     passkeys, off = pk.setup(env.get("PK95_UI_URL", ""), data_dir)
-    return Ui(credentials, version, secure, passkeys=passkeys, passkeys_off=off)
+    return Ui(credentials, version, secure, passkeys=passkeys, passkeys_off=off, data_dir=data_dir)

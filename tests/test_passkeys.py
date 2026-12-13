@@ -48,6 +48,11 @@ def unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
+def read_text(path: str) -> str:
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
 def read_json(path: str):
     with open(path, encoding="utf-8") as fh:
         return json.load(fh)
@@ -228,7 +233,8 @@ class RememberTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.web = ui.from_env({"PK95_UI_PASSWORD": PASSWORD}, "1.7.0", tempfile.gettempdir())
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.web = ui.from_env({"PK95_UI_PASSWORD": PASSWORD}, "1.7.0", cls.tmp.name)
         cls.server = start(cls.web)
         cls.client = Client(cls.server.server_address[1])
 
@@ -236,6 +242,7 @@ class RememberTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
+        cls.tmp.cleanup()
 
     def test_cookie_lifetime(self):
         resp, _ = self.client.password_login(remember=True)
@@ -258,6 +265,106 @@ class RememberTest(unittest.TestCase):
         self.assertIs(sessions.get(kept), sess)
         now[0] = ui.REMEMBER + 1
         self.assertIsNone(sessions.get(kept))
+
+
+class PersistedSessionsTest(unittest.TestCase):
+    """Remembered sessions survive a restart (a new interface on the same data directory); the others do not."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = tmp.name
+        self.path = os.path.join(tmp.name, ui.SESSIONS_FILE)
+
+    def serve(self, env=None):
+        web = ui.from_env({"PK95_UI_PASSWORD": PASSWORD, **(env or {})}, "1.7.0", self.data)
+        server = start(web)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return web, server, Client(server.server_address[1])
+
+    def entries(self):
+        return read_json(self.path)["sessions"]
+
+    def test_survives_restart(self):
+        web, server, client = self.serve()
+        sid, csrf = client.session(client.password_login(remember=True)[0])
+        short, _ = client.session(client.password_login()[0])
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        raw = read_text(self.path)
+        value = sid.split("=", 1)[1]
+        self.assertNotIn(value, raw)  # never the cookie …
+        self.assertNotIn(csrf, raw)   # … nor the CSRF token
+        self.assertNotIn(short.split("=", 1)[1], raw)
+        self.assertEqual([e["key"] for e in self.entries()], [hashlib.sha256(value.encode()).hexdigest()])
+        self.assertEqual(self.entries()[0]["user"], "admin")
+        server.shutdown()
+
+        _web, _server, client = self.serve()  # the "restart"
+        resp, page = client.call("GET", "/domain", headers={"Cookie": sid})
+        self.assertEqual(resp.status, 200)
+        self.assertIn(f'<meta name="csrf-token" content="{csrf}">'.encode(), page)  # the same token again
+        self.assertEqual(client.call("GET", "/api/users", headers={"Cookie": sid, "X-CSRF-Token": csrf})[0].status, 200)
+        self.assertEqual(client.call("GET", "/api/users", headers={"Cookie": sid, "X-CSRF-Token": "x"})[0].status, 403)
+        # a session without "Angemeldet bleiben" ends with the restart
+        self.assertEqual(client.call("GET", "/domain", headers={"Cookie": short})[0].getheader("Location"), "/login")
+
+    def test_logout_removes_the_entry(self):
+        _web, server, client = self.serve()
+        sid, csrf = client.session(client.password_login(remember=True)[0])
+        self.assertEqual(len(self.entries()), 1)
+        resp, _ = client.call("POST", "/logout", urllib.parse.urlencode({"csrf_token": csrf}),
+                              {"Content-Type": "application/x-www-form-urlencoded", "Cookie": sid})
+        self.assertEqual(resp.status, 303)
+        self.assertEqual(self.entries(), [])
+        server.shutdown()
+        _web, _server, client = self.serve()
+        self.assertEqual(client.call("GET", "/domain", headers={"Cookie": sid})[0].getheader("Location"), "/login")
+
+    def test_expired_entries_are_dropped(self):
+        now = [1_000_000.0]
+        creds = ui.Credentials("admin", PASSWORD)
+        web = ui.Ui(creds, "1.7.0", clock=lambda: now[0], data_dir=self.data)
+        old, _ = web.sessions.create("admin", remember=True)
+        now[0] += 20 * 86400
+        young, _ = web.sessions.create("admin", remember=True)
+        self.assertEqual(len(self.entries()), 2)
+        now[0] += 11 * 86400  # the first is 31 days old now
+        web2 = ui.Ui(creds, "1.7.0", clock=lambda: now[0], data_dir=self.data)
+        self.assertEqual([e["key"] for e in self.entries()], [hashlib.sha256(young.encode()).hexdigest()])
+        self.assertIsNone(web2.sessions.get(old))
+        self.assertIsNotNone(web2.sessions.get(young))
+        # running: an expired session leaves the file when it is next seen
+        now[0] += 20 * 86400  # the second is 31 days old now
+        self.assertIsNone(web2.sessions.get(young))
+        self.assertEqual(self.entries(), [])
+
+    def test_account_change_signs_out(self):
+        _web, server, client = self.serve()
+        sid, _csrf = client.session(client.password_login(remember=True)[0])
+        server.shutdown()
+        for env in ({"PK95_UI_PASSWORD": "Ein-anderes-Kennwort-2"}, {"PK95_UI_USER": "chef"}):
+            with self.subTest(env=env):
+                _web, server, client = self.serve(env)
+                self.assertEqual(client.call("GET", "/domain", headers={"Cookie": sid})[0].getheader("Location"), "/login")
+                self.assertEqual(self.entries(), [])
+                server.shutdown()
+        raw = read_text(self.path)
+        self.assertNotIn(PASSWORD, raw)
+        self.assertNotIn(hashlib.sha256(PASSWORD.encode()).hexdigest(), raw)
+
+    def test_unreadable_file(self):
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write("[1, 2")
+        _web, _server, client = self.serve()
+        resp, _ = client.password_login(remember=True)
+        self.assertEqual(resp.status, 303)
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_memory_only_without_data_dir(self):
+        web = ui.Ui(ui.Credentials("admin", PASSWORD), "1.7.0")
+        web.sessions.create("admin", remember=True)
+        self.assertEqual(os.listdir(self.data), [])
 
 
 @unittest.skipUnless(HAVE_WEBAUTHN, "the Python module webauthn is not installed")

@@ -245,11 +245,21 @@ switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `ht
   share the proxy's address).
 - **Session**: random 256-bit id in `pk95ad_session` (`HttpOnly`, `SameSite=Strict`, `Path=/`; `Secure` with
   `PK95_UI_SECURE_COOKIE=1` or when the request came with `X-Forwarded-Proto: https`), kept in memory as SHA-256 of
-  the id: 12 h without a request or 24 h after the login end it; a restart signs everyone out. With `remember=1`
+  the id: 12 h without a request or 24 h after the login end it, and so does a restart. With `remember=1`
   ("Angemeldet bleiben", password or passkey) the cookie gets `Max-Age=2592000` and the session lasts 30 days from
   the login instead (no idle limit); without it the cookie ends with the browser. Every session has its own CSRF
   token (`<meta name="csrf-token">`), required as `X-CSRF-Token` on every API call and as `csrf_token` on the logout
-  form.
+  form. The token is derived from the cookie value (HMAC-SHA256 keyed with it, base64url), so it never needs to be
+  stored and reveals nothing about the cookie.
+- **Remembered sessions** survive a restart (nightly updates): `<PK95AD_DATA_DIR>/ui-sessions.json` (0600, replaced
+  atomically) holds per remembered session only the SHA-256 of the cookie value, the user and the login time (Unix
+  seconds) – never the cookie, never the CSRF token (it comes from the cookie again on the first request). Sessions
+  without "Angemeldet bleiben" stay in memory only. The file is rewritten on a remembered login, on logout, when the
+  session limit evicts one and when an expired one is pruned (at start, on every new login, when it is next
+  presented). It also holds a random salt and an account fingerprint, PBKDF2-HMAC-SHA256 (200 000 rounds) over
+  `PK95_UI_USER` and the configured password (its SHA-256, or the bcrypt hash): when the user or the password
+  changes, the loaded sessions are dropped. Slow and salted, so the file offers no fast way to test password
+  guesses. An unreadable file starts empty. Session times use the wall clock (they must survive a reboot).
 - **Passkeys** (`pk95ad/passkeys.py`, ui-kit README → Passkeys): WebAuthn with py_webauthn 2.2.0 (`webauthn`, the
   pure-Python wheel pinned by SHA-256 in the Dockerfile; its dependencies are Debian's `python3-cryptography`,
   `-cbor2`, `-asn1crypto`, `-openssl`, so Samba's Python keeps its own cryptography). Relying party: `PK95_UI_URL`,
