@@ -43,6 +43,8 @@ CSRF token in `X-CSRF-Token` (on every method, GET too). Without the header (or 
 valid session answers `403 {"error": "Ungültiges CSRF-Token."}`, without a session `401`. A request that carries an
 `Authorization` header is only checked against the token (no fallback to the session). `/core/*` and
 `POST /api/computers/odj` never accept the session. Without the UI variables nothing of this exists.
+The interface's own paths (`/login`, `/logout`, `/login/passkey*`, `/account*`) are not part of this API; the passkey
+paths follow the ui-kit README of PK95 Core (docs/design.md → Web interface) and need `PK95_UI_URL`.
 
 ## Core protocol routes
 

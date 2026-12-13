@@ -4,6 +4,10 @@
 
 Serves the real interface (pk95ad/ui.py) on 127.0.0.1 with an API router that answers from the fixtures below
 (the shapes of docs/api.md, example values only). Writes are accepted and echoed but change nothing.
+
+Passkeys (with the Python module webauthn): PK95_UI_URL defaults to https://ad.example.com and the data directory
+is a temporary one with two example passkeys ("MacBook", "iPhone") for /account. Signing in with a passkey cannot
+work on 127.0.0.1 (the browser only answers for the relying party ad.example.com).
 """
 
 from __future__ import annotations
@@ -11,11 +15,12 @@ from __future__ import annotations
 import copy
 import os
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from pk95ad import VERSION, gpsettings, httpapi, ui  # noqa: E402
+from pk95ad import VERSION, gpsettings, httpapi, passkeys, ui  # noqa: E402
 from pk95ad.httpapi import Response, Router  # noqa: E402
 
 REALM = "ad.muster.example"
@@ -367,12 +372,32 @@ def build_router() -> Router:
     return r
 
 
+# Example passkeys of /account (AAGUID of Apple Passwords, see pk95ad/aaguids.py); no real key material.
+EXAMPLE_PASSKEYS = [
+    ("MacBook", "fbfc3007-154e-4ecc-8c0b-6e020557d7bd", 41 * 86400, 2 * 3600),
+    ("iPhone", "fbfc3007-154e-4ecc-8c0b-6e020557d7bd", 6 * 86400, 0),
+]
+
+
+def seed_passkeys(store: passkeys.PasskeyStore) -> None:
+    now = int(time.time())
+    for n, (name, aaguid, age, used_ago) in enumerate(EXAMPLE_PASSKEYS, 1):
+        store.add({"id": passkeys.b64url(bytes([n]) * 16), "public_key": "", "sign_count": 0,
+                   "transports": ["hybrid", "internal"], "aaguid": aaguid, "name": name, "created_at": now - age,
+                   "last_used_at": now - used_ago if used_ago else 0})
+
+
 def main() -> int:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8390
-    web = ui.from_env(os.environ, VERSION)
+    env = dict(os.environ)
+    env.setdefault("PK95_UI_URL", "https://ad.example.com")
+    data = tempfile.TemporaryDirectory(prefix="pk95ad-demo-")
+    web = ui.from_env(env, VERSION, data.name)
     if web is None:
         print("PK95_UI_PASSWORD fehlt", file=sys.stderr)
         return 2
+    if web.passkeys is not None:
+        seed_passkeys(web.passkeys.store)
     server = httpapi.serve("127.0.0.1", port, build_router(), "", False, web)
     print(f"PK95 AD UI demo on http://127.0.0.1:{port}/ (user {web.credentials.user})")
     try:

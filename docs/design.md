@@ -228,7 +228,7 @@ Windows clients ignore the change.
 ## Web interface (standalone, optional)
 
 Under PK95 Core, Core shows the AD pages. Without Core the app can serve the same pages itself, in Core's design
-(the ui-kit of PK95 Core, `ui-kit/dist` of v1.35.0 copied to `pk95ad/web/ui`, served under `/ui/`). It is **off
+(the ui-kit of PK95 Core, `ui-kit/dist` of v1.38.0 copied to `pk95ad/web/ui`, served under `/ui/`). It is **off
 unless configured**: only `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH` (bcrypt, `python3-bcrypt` in the image)
 switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `httpapi` never calls into `ui.py`:
 `/` and every route answer as before, in Core mode too.
@@ -238,16 +238,51 @@ switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `ht
   HTML-escaped); `{% name … %}` macros in the page templates expand to the markup of Core's Blade components once at
   start. The pages render in the browser (Alpine, `web/static/app.js`) and call the JSON API with `pk95.api()`: no
   second data layer, the bearer token never goes to the browser.
-- **Login** `POST /login` (`username`, `password`, `csrf_token`), `POST /logout`. The login form carries a token
+- **Login** `POST /login` (`username`, `password`, `remember`, `csrf_token`), `POST /logout`. The login form carries a token
   that must match the cookie `pk95ad_login` (double submit, `Path=/login`). User and password are compared in constant
   time (SHA-256 digests with `hmac.compare_digest`, or `bcrypt.checkpw`). After 5 failed logins from one address
   within 15 minutes further attempts answer `429` until the window has passed (behind a reverse proxy all clients
   share the proxy's address).
 - **Session**: random 256-bit id in `pk95ad_session` (`HttpOnly`, `SameSite=Strict`, `Path=/`; `Secure` with
   `PK95_UI_SECURE_COOKIE=1` or when the request came with `X-Forwarded-Proto: https`), kept in memory as SHA-256 of
-  the id: 12 h without a request or 24 h after the login end it; a restart signs everyone out. Every session has its
-  own CSRF token (`<meta name="csrf-token">`), required as `X-CSRF-Token` on every API call and as `csrf_token` on
-  the logout form.
+  the id: 12 h without a request or 24 h after the login end it, and so does a restart. With `remember=1`
+  ("Angemeldet bleiben", password or passkey) the cookie gets `Max-Age=2592000` and the session lasts 30 days from
+  the login instead (no idle limit); without it the cookie ends with the browser. Every session has its own CSRF
+  token (`<meta name="csrf-token">`), required as `X-CSRF-Token` on every API call and as `csrf_token` on the logout
+  form. The token is derived from the cookie value (HMAC-SHA256 keyed with it, base64url), so it never needs to be
+  stored and reveals nothing about the cookie.
+- **Remembered sessions** survive a restart (nightly updates): `<PK95AD_DATA_DIR>/ui-sessions.json` (0600, replaced
+  atomically) holds per remembered session only the SHA-256 of the cookie value, the user and the login time (Unix
+  seconds) – never the cookie, never the CSRF token (it comes from the cookie again on the first request). Sessions
+  without "Angemeldet bleiben" stay in memory only. The file is rewritten on a remembered login, on logout, when the
+  session limit evicts one and when an expired one is pruned (at start, on every new login, when it is next
+  presented). It also holds a random salt and an account fingerprint, PBKDF2-HMAC-SHA256 (200 000 rounds) over
+  `PK95_UI_USER` and the configured password (its SHA-256, or the bcrypt hash): when the user or the password
+  changes, the loaded sessions are dropped. Slow and salted, so the file offers no fast way to test password
+  guesses. An unreadable file starts empty. Session times use the wall clock (they must survive a reboot).
+- **Passkeys** (`pk95ad/passkeys.py`, ui-kit README → Passkeys): WebAuthn with py_webauthn 2.2.0 (`webauthn`, the
+  pure-Python wheel pinned by SHA-256 in the Dockerfile; its dependencies are Debian's `python3-cryptography`,
+  `-cbor2`, `-asn1crypto`, `-openssl`, so Samba's Python keeps its own cryptography). Relying party: `PK95_UI_URL`,
+  the HTTPS address of the interface behind a reverse proxy; RP id = its host, the one expected origin = its origin,
+  RP name `PK95 AD`. Without it, with `http://`, an IP address, a path, or without the module, every passkey path
+  (`/login/passkey*`, `/account/passkeys*`, `/account/confirm`) answers `404 {"error": reason}`: the login page shows
+  no passkey button, `/account` shows the reason. Discoverable credentials (`residentKey: required`),
+  `userVerification: preferred`, `attestation: none`; py_webauthn checks type, challenge, origin, RP id hash, user
+  presence, the signature and that the signature counter grows (both 0 is allowed: synced passkeys never count); the
+  app checks the user handle against its own.
+  - Storage: `<PK95AD_DATA_DIR>/ui-passkeys.json` (0600, atomic write): a random 32-byte user handle and per
+    credential id, public key (COSE), sign count, transports, AAGUID, name (1–60 characters), `created_at`,
+    `last_used_at` (Unix seconds). At most 50. Keys, challenges and credentials are never logged (only names, the
+    client address and the exception class of a rejection).
+  - Challenges: single-use and 5 minutes. Registration: in the session. Sign-in (no session yet): keyed by the
+    SHA-256 of the login form's double-submit token; `GET /login/passkey/options` and `POST /login/passkey` need that
+    token as `X-CSRF-Token` and the `pk95ad_login` cookie. A failed passkey sign-in counts against the login limit.
+  - `/account/*` needs the session (`401`) and its CSRF token (`403`), GET too. Adding (including its options) and
+    removing need the password confirmed within 15 minutes, else `423`: a password login counts, a passkey login does
+    not; `POST /account/confirm {password}` (wrong: `422`, rate-limited like the login).
+  - `authenticator` in the list is the AAGUID's name from `pk95ad/aaguids.py` (the map PK95 Core uses, from
+    laravel/passkeys) or `""`.
+  - Body of these JSON requests at most 64 KiB, `Content-Type: application/json` (`415` otherwise).
 - **Secrets** never go to the browser: password fields are not bound to the page state (`data-secret`, read once
   when the form is sent, then cleared), never pre-filled, never echoed (the login form echoes only the user name).
   The offline domain join (`POST /api/computers/odj`) is not offered and refuses the session.

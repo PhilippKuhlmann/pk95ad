@@ -243,17 +243,18 @@ def make_handler(router: Router, token: str, core_mode: bool, ui=None):
             self._send(resp)
 
         def _ui(self, method: str, path: str, query: dict) -> None:
-            """Login, logout, pages and static files of the web interface; form bodies of at most 16 KiB."""
-            from .ui import MAX_FORM, UiRequest  # only with the interface switched on
+            """Login, logout, pages, passkeys and static files of the web interface; bodies of at most 16 KiB (forms)
+            or 64 KiB (passkey and /account JSON)."""
+            from .ui import UiRequest, body_limit  # only with the interface switched on
             body = b""
-            if method == "POST":
+            if method in ("POST", "PUT", "DELETE", "PATCH"):
                 length = self.headers.get("Content-Length")
                 if self.headers.get("Transfer-Encoding") or not (length or "0").isdigit():
                     self._error(411, "Bitte Content-Length senden.")
                     self.close_connection = True
                     return
                 n = int(length or 0)
-                if n > MAX_FORM:
+                if n > body_limit(path):
                     self._error(413, "Die Anfrage ist zu groß.")
                     self.close_connection = True
                     return
