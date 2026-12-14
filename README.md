@@ -49,6 +49,31 @@ Gruppen der Domäne mit Typ, Bereich und Mitgliederzahl; integrierte Gruppen sin
 
 Die Domäne auf einen Blick: Domänencontroller, Dienste, Uhrzeit und Abgleich mit den Zeitservern.
 
+## Demo
+
+Zum Ausprobieren ohne eigene Domäne: Mit `PK95_DEMO=1` zeigt PK95 AD die Beispieldomäne der Muster GmbH
+(dieselben Daten wie die Demo von PK95 Core), ohne Samba und ohne Volumes.
+
+```bash
+docker run --rm -p 8389:8389 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-ad:1.8.0
+```
+
+Dann <http://localhost:8389> öffnen und mit Benutzer `demo`, Passwort `pk95-demo-2026` anmelden (die
+Anmeldeseite zeigt beides, jede Seite trägt den Hinweis „Demo“).
+
+- **Nichts ist echt:** Samba und chrony starten nicht, es gibt keinen Domänenbeitritt, keine DNS- oder NTP-Abfrage,
+  keine Meldung an Core und keine Verbindung nach außen. Die Daten liegen im Speicher und in einem temporären
+  Verzeichnis, nie in den Volumes; das Host-Netz ist nicht nötig.
+- **Ändern erlaubt, Neustart setzt zurück:** Benutzer anlegen, Gruppenrichtlinien bearbeiten, DNS-Einträge pflegen
+  … geht wie gewohnt; jeder Start beginnt wieder mit den Beispieldaten.
+- **Gesperrt** (Antwort „In der Demo nicht möglich.“): Kennwörter setzen (Benutzerkennwort, Einrichtung mit dem
+  Administrator-Kennwort), der Offline-Beitritt `POST /api/computers/odj` (gibt ein Maschinenkennwort heraus) und
+  Passkeys (die Liste bleibt leer, Anlegen geht nicht). Die Sperre nach Fehlversuchen beim Anmelden bleibt aktiv.
+- Die `PK95_UI_*`-Zugangsdaten gelten in der Demo nicht; die API mit Bearer-Token nur mit `PK95AD_TOKEN`. Unter
+  PK95 Core (`PK95_CORE_MODE=1`) wird `PK95_DEMO` ignoriert.
+
+Alle Routen und was die Demo mit ihnen macht: [docs/design.md → Demo mode](docs/design.md#demo-mode-180).
+
 ## Installation über PK95 Core (empfohlen)
 
 1. PK95 Core installieren: ein Befehl auf dem Proxmox-Host, siehe
@@ -194,8 +219,8 @@ Die Domäne mit Diensten, Uhrzeit und Zeitservern; vor der Einrichtung steht hie
   <img alt="PK95 AD eigenständig: Anmeldung" src="docs/screenshots/ui-login-light.png">
 </picture>
 
-Die Anmeldung der Oberfläche: Passwort mit „Angemeldet bleiben“, darunter „Mit Passkey anmelden“ (nur mit
-`PK95_UI_URL`).
+Die Anmeldung der Oberfläche: Passwort mit „Angemeldet bleiben“, mit `PK95_UI_URL` darunter „Mit Passkey
+anmelden“. Hier im Demo-Modus, der die Zugangsdaten zeigt; die Bilder oben stammen ebenfalls aus der [Demo](#demo).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ui-account-dark.png">
@@ -315,6 +340,7 @@ Gut zu wissen:
 | `PK95AD_DATA_DIR` | `/var/lib/pk95ad` | Daten der App |
 | `PK95AD_SAMBA_DIR` | `/var/lib/samba` | Samba-Daten (Volume) |
 | `TZ` | – | Zeitzone, z. B. für die tägliche Datenbankprüfung um 03:30 |
+| `PK95_DEMO` | `0` | `1`: Demo mit Beispieldaten, ohne Samba (siehe [Demo](#demo); ab 1.8.0, unter Core ignoriert) |
 | `PK95_CORE_MODE`, `PK95_CORE_URL`, `PK95_CORE_TOKEN` | – | setzt PK95 Core; im eigenständigen Betrieb weglassen |
 
 ## Gut zu wissen
@@ -338,13 +364,13 @@ Gut zu wissen:
 Reines Python 3 (nur Standardbibliothek) plus die Samba-Bindings aus Debian (`python3-samba`); `python3-bcrypt` nur
 für `PK95_UI_PASSWORD_HASH`, `webauthn` 2.2.0 (py_webauthn, mit `python3-cryptography`, `python3-cbor2`,
 `python3-asn1crypto` und `python3-openssl` aus Debian) nur für die Passkeys. Die Oberfläche ist das UI-Kit von PK95
-Core (`ui-kit/dist` aus v1.38.0 in `pk95ad/web/ui`), die Seiten liegen in `pk95ad/web/pages` und
+Core (`ui-kit/dist` aus v1.39.0 in `pk95ad/web/ui`), die Seiten liegen in `pk95ad/web/pages` und
 `pk95ad/web/static/app.js` (docs/design.md → Web interface).
 
 ```bash
 pip install pyflakes bcrypt webauthn==2.2.0   # optional: Lint, Tests von bcrypt und der Passkeys (wie die CI)
 python3 -m unittest discover -s tests -t .
-PK95_UI_PASSWORD=demo python3 tools/ui_demo.py 8390   # Oberfläche mit Beispieldaten, ohne Samba (für Screenshots)
+PK95_DEMO=1 PK95AD_LISTEN=127.0.0.1:8390 python3 -m pk95ad   # Demo: Oberfläche mit Beispieldaten, ohne Samba
 ```
 
 Die Unit-Tests laufen ohne Samba. Der Ende-zu-Ende-Test `tests/integration/run.py` läuft in GitHub Actions gegen

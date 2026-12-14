@@ -228,7 +228,7 @@ Windows clients ignore the change.
 ## Web interface (standalone, optional)
 
 Under PK95 Core, Core shows the AD pages. Without Core the app can serve the same pages itself, in Core's design
-(the ui-kit of PK95 Core, `ui-kit/dist` of v1.38.0 copied to `pk95ad/web/ui`, served under `/ui/`). It is **off
+(the ui-kit of PK95 Core, `ui-kit/dist` of v1.39.0 copied to `pk95ad/web/ui`, served under `/ui/`). It is **off
 unless configured**: only `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH` (bcrypt, `python3-bcrypt` in the image)
 switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `httpapi` never calls into `ui.py`:
 `/` and every route answer as before, in Core mode too.
@@ -292,8 +292,71 @@ switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `ht
   entry of it, never the file system.
 - Left out compared with Core, because they need other apps through Core: the conditional forwarding in PK95 DNS
   (panel "Weiterleitung in PK95 DNS"), "PK95 Time übernehmen" and "Als Netzlaufwerk verteilen" from PK95 File.
-- Screenshots and the UI tests use `tools/ui_demo.py`: the real interface with a fixture API (example values), never
-  part of the image.
+- Screenshots and the UI tests use the demo mode (below): the real interface against the fake domain.
+
+## Demo mode (1.8.0)
+
+`PK95_DEMO=1` (`1`, `true`, `yes`, `on`) runs the app as a demo, after the rules of PK95 Core's ui-kit (v1.39.0,
+`ui-kit/README.md` → "Demo mode"): for the PK95 website, a demo server and the screenshots.
+
+- **Nothing real.** `__main__` never builds the `App`: no provisioning, no Samba, no chrony, no domain join, no
+  resolver or forwarder check, no NTP query, no event to Core, no child process, no outgoing connection. The routes
+  are answered by `pk95ad/demo.py`, an in-memory domain behind one lock, with the same paths, auth flags, request
+  and answer shapes as `routes.py` (a test compares both route tables). The pure modules do the work as in the real
+  app: `validate`, `gpsettings`, `drives`, `gpp`, `gplink`, `dnszone._check`, `ntptime.evaluate` and the NETLOGON
+  functions of `sysvol` (without the ACL reset, which calls `samba-tool`). State `ready`, Samba and its services
+  shown as running, NTP serving; the database check runs as a background job (a few seconds, also daily at 03:30).
+- **Sample data** of Core's demo (`app/Demo/Apps/AdDemo.php` in v1.39.0, `pk95ad/demodata.py`): Muster GmbH,
+  realm `ad.muster.example`, the DC `srv-dc01` on `192.168.10.10`, the same users, groups, computers, OUs, GPOs
+  (settings, links, drives, local groups, printers, shortcuts), DNS records, logon scripts, password policy and
+  time sources (`ptbtime1.ptb.de` and others, shown only, never contacted). The same ids (md5 of the key) and the
+  same pseudo-random ages (PHP's Mt19937 seeded with crc32 of the key), all relative to the start. Where Core's
+  demo only shows a picture and the real API answers differently, the demo follows the real API: lists sorted by
+  name, members named by their `sAMAccountName` (computers with `$`), DNS names in lower case with the record
+  ids of `dnszone`, computers list only the groups of `memberOf` (not the primary group), `effective_users`
+  follows `member`/`memberOf` like Samba's in-chain search (not the primary group either).
+- **Fresh on every start**: a new temporary directory (`pk95ad-demo-*`) holds the scripts folder and the remembered
+  sessions of the interface; it is removed at the end. `PK95AD_DATA_DIR`, `/var/lib/samba` and `/etc/samba` are
+  never read or written, so `docker run --rm -p 8389:8389 -e PK95_DEMO=1 …` needs neither volumes nor the host
+  network.
+- **Login** `demo` / `pk95-demo-2026`, without `PK95_UI_PASSWORD` (the `PK95_UI_*` account settings are ignored,
+  `PK95_UI_SECURE_COOKIE` applies). The login page shows both (the `PK95:DEMO` block of `templates/login.html`),
+  every page the demo banner (`templates/layout.html`, also on `/account`); outside the demo both blocks are left
+  out. The login limit stays on.
+- **API**: the interface uses its session as always. The bearer API works as without the demo: only with
+  `PK95AD_TOKEN` (32+ characters); without it every bearer call gets `401`, the session is the only way in.
+- **Under Core** (`PK95_CORE_MODE=1`) `PK95_DEMO` is ignored, with one warning in the log.
+
+Every route of `routes.py` in the demo (locked: `403 {"error": "In der Demo nicht möglich."}`; the pages show the
+error as a toast, `app.js` turns the 403 of the passkey paths into a toast too, since the kit's passkey component
+would read it as an expired session):
+
+| Route | In the demo |
+|---|---|
+| `GET /core/health`, `GET /core/manifest` | as usual (`/core/manifest` with the bearer token) |
+| `POST /core/backup/prepare` | `204`, nothing to stop |
+| `GET /api/setup`, `GET /api/status` | the domain is set up (`ready`), Samba and NTP running |
+| `POST /api/setup` | **locked**: sets the Administrator password |
+| `GET /api/domain`, `GET /api/time` | sample data; resolver and time sources from the fake, nothing queried |
+| `PUT /api/time` | stored in the fake (no chrony, no query of the servers) |
+| `PUT /api/domain/settings` | the forwarder is stored in the fake (no check, no forwarding) |
+| `GET`/`PUT /api/domain/password-policy` | in the fake |
+| `GET`/`POST /api/domain/dbcheck` | a background job in the fake (no `samba-tool`) |
+| `GET`/`POST /api/ous`, `PUT`/`DELETE /api/ous/{id}`, `GET /api/ous/{id}/gpo-inheritance`, `POST /api/move` | in the fake |
+| `GET`/`POST /api/users`, `GET`/`PUT`/`DELETE /api/users/{id}`, `POST /api/users/{id}/unlock`, `PUT /api/users/{id}/groups` | in the fake; the initial password of a new user is checked like the real API wants it, then dropped |
+| `POST /api/users/{id}/password` | **locked**: sets a password |
+| `GET`/`POST /api/groups`, `GET`/`PUT`/`DELETE /api/groups/{id}`, `PUT /api/groups/{id}/members` | in the fake |
+| `GET /api/computers`, `GET`/`PUT`/`DELETE /api/computers/{id}` | in the fake |
+| `POST /api/computers/odj` | **locked**: exports a machine password (bearer token only, as always) |
+| `GET /api/dns/zones`, `GET`/`POST /api/dns/zones/{zone}/records`, `PUT`/`DELETE …/records/{rid}` | in the fake (the zone is not served on port 53) |
+| `GET`/`POST /api/gpos`, `GET /api/gpos/catalog`, `GET`/`PUT`/`DELETE /api/gpos/{id}`, `PUT /api/gpos/{id}/settings`, `GET`/`PUT /api/gpos/{id}/drives`, `GET`/`PUT /api/gpos/{id}/{local-groups,printers,shortcuts}`, `POST /api/gpos/{id}/links`, `PUT`/`DELETE /api/gpos/{id}/links/{target}` | in the fake (no SYSVOL, no ACLs) |
+| `GET /api/scripts`, `GET`/`PUT`/`DELETE /api/scripts/{name}` | files in the temporary directory |
+| `GET /account/passkeys` (interface) | `[]`: no passkeys |
+| `POST /account/passkeys/options`, `POST /account/passkeys`, `PATCH`/`DELETE /account/passkeys/{id}`, `POST /account/confirm`, `GET /login/passkey/options`, `POST /login/passkey` | **locked** |
+
+There is no route to change the password or the user of the interface (they come from the environment). Nothing in
+the API sends anything outside the app (events to Core, "In PK95 DNS eintragen" and similar calls exist only in
+Core), so nothing else needs a lock.
 
 ## Monitoring and events
 

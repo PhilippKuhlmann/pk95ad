@@ -4,6 +4,7 @@ from __future__ import annotations
 
 NOT_READY = "Die Domäne ist noch nicht eingerichtet."
 CHECK_INPUT = "Bitte Eingaben prüfen."
+DEMO_LOCKED = "In der Demo nicht möglich."  # demo mode (PK95_DEMO=1): locked actions, docs/design.md
 
 
 class ApiError(Exception):

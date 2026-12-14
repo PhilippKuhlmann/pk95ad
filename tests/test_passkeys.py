@@ -18,8 +18,7 @@ import threading
 import unittest
 import urllib.parse
 
-from pk95ad import aaguids, httpapi, passkeys as pk, ui
-from tools import ui_demo
+from pk95ad import aaguids, demo, httpapi, passkeys as pk, ui
 
 try:
     import cbor2
@@ -105,8 +104,12 @@ class Authenticator:
                              "signature": b64(signature), "userHandle": self.user_handle}}
 
 
+_DEMO_DIR = tempfile.TemporaryDirectory(prefix="pk95ad-test-")
+
+
 def start(web):
-    server = httpapi.serve("127.0.0.1", 0, ui_demo.build_router(), "t" * 48, False, web)
+    router = demo.Demo(tempfile.mkdtemp(dir=_DEMO_DIR.name), "1.5.1").router()  # the API of the demo mode
+    server = httpapi.serve("127.0.0.1", 0, router, "t" * 48, False, web)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

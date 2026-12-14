@@ -46,6 +46,12 @@ valid session answers `403 {"error": "Ungültiges CSRF-Token."}`, without a sess
 The interface's own paths (`/login`, `/logout`, `/login/passkey*`, `/account*`) are not part of this API; the passkey
 paths follow the ui-kit README of PK95 Core (docs/design.md → Web interface) and need `PK95_UI_URL`.
 
+**Demo mode** (`PK95_DEMO=1`, new in 1.8.0, ignored under Core; docs/design.md → Demo mode): the same routes and
+shapes against a fake domain with sample data, the interface always on (user `demo`, password `pk95-demo-2026`),
+authentication as standalone. Locked with `403 {"error": "In der Demo nicht möglich."}`: `POST /api/setup`,
+`POST /api/users/{id}/password`, `POST /api/computers/odj` and the passkey paths of the interface;
+`POST /core/backup/prepare` answers `204` without doing anything.
+
 ## Core protocol routes
 
 - `GET /core/health` → `200 {"ok": true, "version": "1.5.1", "state": "ready"}` as soon as the API serves

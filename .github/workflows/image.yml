@@ -22,7 +22,7 @@ jobs:
       # bcrypt: PK95_UI_PASSWORD_HASH of the web interface (python3-bcrypt in the image); webauthn: its passkeys
       # (the same version as the Dockerfile's wheel)
       - run: pip install pyflakes bcrypt webauthn==2.2.0
-      - run: python -m pyflakes pk95ad tests tools
+      - run: python -m pyflakes pk95ad tests
       - run: python -m unittest discover -s tests -t . -v
 
   # Provisions a real domain in the image and runs every API area against it, under the same limits as
@@ -61,6 +61,31 @@ jobs:
         run: |
           docker run --rm --entrypoint sh pk95-ad:ci -c \
             'cat /proc/self/uid_map; touch /tmp/x; chown 60000 /tmp/x && ! chown 3000000 /tmp/x 2>/dev/null'
+      # PK95_DEMO=1: the interface against the fake domain, no Samba, no chrony, nothing in the volumes
+      - name: Demo mode smoke test
+        run: |
+          docker run -d --name pk95demo -p 8390:8389 -e PK95_DEMO=1 pk95-ad:ci
+          B=http://127.0.0.1:8390
+          for i in $(seq 30); do curl -fs $B/core/health && break; sleep 1; done
+          curl -fs -c jar -o login.html $B/login
+          grep -q 'pk95-demo-2026' login.html
+          csrf=$(grep -o 'name="csrf_token" value="[^"]*"' login.html | head -1 | cut -d'"' -f4)
+          test "$(curl -s -b jar -c jar -o /dev/null -w '%{http_code}' --data-urlencode username=demo \
+            --data-urlencode password=pk95-demo-2026 --data-urlencode csrf_token=$csrf $B/login)" = 303
+          curl -fs -b jar -o users.html $B/users
+          grep -q data-demo-banner users.html
+          token=$(grep -o 'name="csrf-token" content="[^"]*"' users.html | cut -d'"' -f4)
+          curl -fs -b jar -H "X-CSRF-Token: $token" $B/api/status | grep -q '"state": "ready"'
+          curl -fs -b jar -H "X-CSRF-Token: $token" "$B/api/users?search=a.schmidt" | grep -q '"total": 1'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -b jar -H "X-CSRF-Token: $token" \
+            -H 'Content-Type: application/json' -d '{"password": "Kennwort-12345"}' \
+            $B/api/users/94c972a1-71f7-4814-ac72-77da350a95cb/password)" = 403
+          docker exec pk95demo sh -c 'cat /proc/[0-9]*/comm 2>/dev/null' | tee procs.txt
+          ! grep -Eq '^(samba|smbd|nmbd|winbindd|chronyd)$' procs.txt
+          docker exec pk95demo sh -c 'test -z "$(ls -A /var/lib/pk95ad)" && test ! -e /var/lib/samba/private/sam.ldb && test ! -e /etc/samba/smb.conf'
+      - name: Demo container log
+        if: always()
+        run: docker logs pk95demo 2>&1 | tail -50; docker rm -f pk95demo || true
       - name: Start container
         run: |
           docker run -d --name pk95ad -p 8389:8389 \
@@ -106,7 +131,7 @@ jobs:
           # Debian packages for both architectures (Raspberry Pi, ARM VPS); the app is plain Python.
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.version || '1.7.1' }}
+          build-args: VERSION=${{ startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.version || '1.8.0' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

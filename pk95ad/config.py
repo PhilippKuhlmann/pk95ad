@@ -24,6 +24,8 @@ class Config:
     token: str = ""
     ntp: bool = True
     manage_processes: bool = True  # False in tests: never start samba/chronyd
+    demo: bool = False             # PK95_DEMO: fake domain, nothing outside the app is touched (demo.py)
+    demo_ignored: bool = False     # PK95_DEMO was set under Core (PK95_CORE_MODE=1) and is ignored there
 
     def path(self, name: str) -> str:
         return os.path.join(self.data_dir, name)
@@ -53,4 +55,7 @@ def load(env=None) -> Config:
     cfg.core_url = env.get("PK95_CORE_URL", "").rstrip("/")
     cfg.token = env.get("PK95_CORE_TOKEN", "") if cfg.core_mode else env.get("PK95AD_TOKEN", "")
     cfg.ntp = _flag(env.get("PK95AD_NTP"), True)
+    demo = _flag(env.get("PK95_DEMO"), False)
+    cfg.demo = demo and not cfg.core_mode
+    cfg.demo_ignored = demo and cfg.core_mode
     return cfg

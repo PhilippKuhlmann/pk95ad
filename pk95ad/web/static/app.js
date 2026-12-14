@@ -42,6 +42,27 @@
     const sameSet = (a, b) => JSON.stringify([...a].map(String).sort()) === JSON.stringify([...b].map(String).sort());
     const clearSecrets = () => document.querySelectorAll('[data-secret]').forEach((el) => { el.value = ''; });
 
+    // ---- demo mode (PK95_DEMO=1, the page shows the demo banner) ---------------------------------------------
+    // The passkey component of the kit reads every 403 as an expired session. In the demo the passkey paths
+    // answer 403 "In der Demo nicht möglich.": that becomes a toast, and the component gets an AbortError,
+    // which it ignores. The API pages show a 403 as a toast anyway (send below).
+    if (document.querySelector('[data-demo-banner]')) {
+        const DEMO_LOCKED = 'In der Demo nicht möglich.';
+        const fetch0 = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+            const res = await fetch0(input, init);
+            const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+            if (res.status === 403 && url.origin === location.origin && url.pathname.startsWith('/account/')) {
+                const body = await res.clone().json().catch(() => null);
+                if (body && body.error === DEMO_LOCKED) {
+                    window.pk95?.notice('error', DEMO_LOCKED);
+                    throw new DOMException(DEMO_LOCKED, 'AbortError');
+                }
+            }
+            return res;
+        };
+    }
+
     /** the list filters in the address (Core's #[Url]) */
     const fromUrl = (names) => {
         const p = new URLSearchParams(location.search);
