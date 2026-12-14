@@ -273,8 +273,7 @@ ad.example.com {
 - Anlegen: anmelden, im Benutzermenü **Passkeys** öffnen, einen Namen vergeben (z. B. „MacBook“), **Passkey
   hinzufügen**. Anlegen und Entfernen fragen nach dem Passwort, wenn die letzte Eingabe länger als 15 Minuten her ist
   (eine Anmeldung per Passkey zählt dafür nicht).
-- Anmelden: **Mit Passkey anmelden** unter dem Formular, oder der Browser schlägt den Passkey schon im Feld
-  Benutzername vor. Fehlversuche zählen wie falsche Passwörter.
+- Anmelden: **Mit Passkey anmelden** unter dem Formular. Fehlversuche zählen wie falsche Passwörter.
 - Die Passkeys liegen im Volume `ad_data` (`/var/lib/pk95ad/ui-passkeys.json`, nur für root lesbar): öffentliche
   Schlüssel, Zähler, Namen, keine Geheimnisse. Wer `PK95_UI_URL` auf eine andere Domain ändert, muss die Passkeys
   neu anlegen.
