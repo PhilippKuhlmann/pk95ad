@@ -1,6 +1,6 @@
 """Web interface (pk95ad/ui.py): off without a password, login, session, CSRF, pages and static files.
 
-The API behind the pages is the fixture router of tools/ui_demo.py (no Samba)."""
+The API behind the pages is the fake domain of the demo mode (pk95ad/demo.py, no Samba)."""
 
 import http.client
 import json
@@ -10,12 +10,19 @@ import threading
 import unittest
 import urllib.parse
 
-from pk95ad import config, httpapi, routes, ui
+from pk95ad import config, demo, demodata, httpapi, routes, ui
 from pk95ad.app import App
-from tools import ui_demo
 
 PASSWORD = "Test-Kennwort-1"
 TOKEN = "t" * 48
+
+
+_DEMO_DIR = tempfile.TemporaryDirectory(prefix="pk95ad-test-")
+
+
+def demo_router():
+    """The API of the demo mode (sample data of PK95 Core's demo) as the backend of the pages."""
+    return demo.Demo(tempfile.mkdtemp(dir=_DEMO_DIR.name), "1.5.1").router()
 
 
 def start(router, token, core_mode, web):
@@ -108,7 +115,7 @@ class UiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.web = ui.from_env({"PK95_UI_PASSWORD": PASSWORD}, "1.5.1")
-        cls.server = start(ui_demo.build_router(), TOKEN, False, cls.web)
+        cls.server = start(demo_router(), TOKEN, False, cls.web)
         cls.client = Client(cls.server.server_address[1])
 
     @classmethod
@@ -211,13 +218,13 @@ class UiTest(unittest.TestCase):
         resp, data = self.client.call("GET", "/api/users", headers={"Cookie": sid, "X-CSRF-Token": csrf})
         self.assertEqual(resp.status, 200)
         self.assertEqual(resp.getheader("Cache-Control"), "no-store")
-        self.assertIn("a.becker", [u["username"] for u in json.loads(data)["items"]])
+        self.assertIn("a.schmidt", [u["username"] for u in json.loads(data)["items"]])
         body = json.dumps({"enabled": False})
-        resp, _ = self.client.call("PUT", "/api/users/" + ui_demo.gid(102), body,
+        resp, _ = self.client.call("PUT", "/api/users/" + demodata.user_id("a.schmidt"), body,
                                    {"Cookie": sid, "X-CSRF-Token": csrf, "Content-Type": "application/json"})
         self.assertEqual(resp.status, 200)
         # the 415 rule stays
-        resp, _ = self.client.call("PUT", "/api/users/" + ui_demo.gid(102), body,
+        resp, _ = self.client.call("PUT", "/api/users/" + demodata.user_id("a.schmidt"), body,
                                    {"Cookie": sid, "X-CSRF-Token": csrf, "Content-Type": "text/plain"})
         self.assertEqual(resp.status, 415)
 
@@ -226,7 +233,7 @@ class UiTest(unittest.TestCase):
         for method, headers in (("GET", {"Cookie": sid}), ("POST", {"Cookie": sid}),
                                 ("POST", {"Cookie": sid, "X-CSRF-Token": csrf[:-1]})):
             with self.subTest(method=method, headers=list(headers)):
-                resp, data = self.client.call(method, "/api/users/" + ui_demo.gid(103) + "/unlock"
+                resp, data = self.client.call(method, "/api/users/" + demodata.user_id("j.weber") + "/unlock"
                                               if method == "POST" else "/api/users", None, headers)
                 self.assertEqual(resp.status, 403)
                 self.assertEqual(json.loads(data), {"error": "Ungültiges CSRF-Token."})
@@ -243,8 +250,9 @@ class UiTest(unittest.TestCase):
     def test_bearer_token_unchanged(self):
         resp, _ = self.client.call("GET", "/api/users", headers={"Authorization": "Bearer " + TOKEN})
         self.assertEqual(resp.status, 200)
+        # the bearer token reaches the offline domain join (the demo router locks it with 403, never 401)
         self.assertEqual(self.client.call("POST", "/api/computers/odj", b"",
-                                          {"Authorization": "Bearer " + TOKEN})[0].status, 200)
+                                          {"Authorization": "Bearer " + TOKEN})[0].status, 403)
         sid, csrf = self.client.session()
         resp, _ = self.client.call("GET", "/api/users", headers={"Authorization": "Bearer " + "x" * 48,
                                                                   "Cookie": sid, "X-CSRF-Token": csrf})
@@ -283,7 +291,7 @@ class UiTest(unittest.TestCase):
 class LoginLimitTest(unittest.TestCase):
     def test_blocks_after_failures(self):
         web = ui.from_env({"PK95_UI_PASSWORD": PASSWORD}, "1.5.1")
-        server = start(ui_demo.build_router(), "", False, web)
+        server = start(demo_router(), "", False, web)
         client = Client(server.server_address[1])
         try:
             for _ in range(ui.LOGIN_FAILURES):

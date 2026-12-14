@@ -167,7 +167,7 @@ def script_get(cfg, realm: str, name: str) -> dict:
             "changed_at": int(st.st_mtime * 1000)}
 
 
-def script_put(cfg, realm: str, name: str, body: dict) -> dict:
+def script_put(cfg, realm: str, name: str, body: dict, reset=reset_acls) -> dict:
     f = Fields()
     if not SCRIPT_NAME.match(name or "") or name.startswith(".") or not name.lower().endswith(SCRIPT_EXT):
         f.add("name", "1–64 Zeichen A–Z, 0–9, . _ - mit der Endung .bat, .cmd, .ps1, .vbs oder .kix.")
@@ -186,7 +186,7 @@ def script_put(cfg, realm: str, name: str, body: dict) -> dict:
     p = os.path.join(scripts_dir(cfg, realm), name)
     write_bytes(p, data)
     os.chmod(p, 0o644)
-    reset_acls(cfg)
+    reset(cfg)
     return script_get(cfg, realm, name)
 
 

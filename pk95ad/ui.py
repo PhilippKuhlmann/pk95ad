@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from urllib.parse import parse_qs, unquote
 
 from . import passkeys as pk
+from .errors import DEMO_LOCKED
 from .httpapi import Response
 from .store import load_json, save_json
 
@@ -328,6 +329,14 @@ def _region(text: str, start: str, end: str, replacement: str) -> str:
     i = text.index("<!-- " + start)
     j = text.index("<!-- " + end + " -->", i) + len("<!-- " + end + " -->")
     return text[:i] + replacement + text[j:]
+
+
+def demo_block(text: str, demo: bool) -> str:
+    """The blocks between <!-- PK95:DEMO … --> and <!-- /PK95:DEMO -->: their content in demo mode (PK95_DEMO=1),
+    else nothing of them."""
+    while "<!-- PK95:DEMO" in text:
+        text = _region(text, "PK95:DEMO", "/PK95:DEMO", _inner(text, "PK95:DEMO", "/PK95:DEMO") if demo else "")
+    return text
 
 
 def fill(text: str, values: dict[str, str]) -> str:
@@ -788,8 +797,9 @@ class Ui:
 
     def __init__(self, credentials: Credentials, version: str, secure_cookie: bool = False, web: str = WEB,
                  passkeys: pk.Passkeys | None = None, passkeys_off: str = pk.OFF_NO_URL, clock=time.time,
-                 data_dir: str | None = None):
+                 data_dir: str | None = None, demo: bool = False):
         self.credentials = credentials
+        self.demo = demo                    # demo mode: hint and banner shown, passkeys locked (demo.py)
         self.version = version
         self.secure_cookie = secure_cookie
         self.passkeys = passkeys            # None: every passkey path answers 404 with passkeys_off
@@ -805,7 +815,7 @@ class Ui:
         self.static = Static(os.path.join(web, "ui"), "/ui/")
         self.static.files.update(Static(os.path.join(web, "static"), "/static/").files)
         with open(os.path.join(web, "templates", "login.html"), encoding="utf-8") as fh:
-            login = fh.read()
+            login = demo_block(fh.read(), demo)
         self._login = fill(login, {"__APP_ID__": APP_ID, "__APP_NAME__": APP_NAME, "__VERSION__": esc(version),
                                    "__APP_TAGLINE__": esc(TAGLINE)})
         self._pages = self._build_pages(web)
@@ -840,7 +850,7 @@ class Ui:
 
     def _build_pages(self, web: str) -> dict[str, str]:
         with open(os.path.join(web, "templates", "layout.html"), encoding="utf-8") as fh:
-            layout = fh.read()
+            layout = demo_block(fh.read(), self.demo)
         layout = layout.replace("<!-- PK95:HEAD (the app's own scripts, before pk95.js) -->",
                                 '<script src="/static/app.js" defer></script>')
         macros = Macros(self.icons, os.path.join(web, "pages"))
@@ -985,6 +995,8 @@ class Ui:
     def _passkey_login(self, req: UiRequest) -> Response:
         """GET /login/passkey/options and POST /login/passkey {credential, remember}. The challenge belongs to
         the login form: the double-submit token (cookie for /login plus X-CSRF-Token) is the key."""
+        if self.demo:
+            return Response(403, {"error": DEMO_LOCKED})
         if self.passkeys is None:
             return Response(404, {"error": self.passkeys_off})
         options = req.path == "/login/passkey/options"
@@ -1043,7 +1055,7 @@ class Ui:
         if path not in ("/account/passkeys", "/account/passkeys/options", "/account/confirm") and not (
                 path.startswith(prefix) and len(path) > len(prefix) and "/" not in path[len(prefix):]):
             return Response(404, {"error": "Nicht gefunden."})
-        if self.passkeys is None:
+        if self.passkeys is None and not self.demo:
             return Response(404, {"error": self.passkeys_off})
         sess = self.sessions.get(req.cookies.get(SESSION_COOKIE))
         if sess is None:
@@ -1052,6 +1064,10 @@ class Ui:
         if not hmac.compare_digest(given.encode("utf-8"), sess.csrf.encode("utf-8")):
             return Response(403, {"error": "Ungültiges CSRF-Token."})
         method = "GET" if req.method == "HEAD" else req.method
+        if self.demo:  # no passkeys in the demo: the list is empty, adding, removing and confirming are locked
+            if path == "/account/passkeys" and method == "GET":
+                return Response(200, [])
+            return Response(403, {"error": DEMO_LOCKED})
         store = self.passkeys.store
         if path == "/account/confirm":
             _allow(method, "POST")
@@ -1108,6 +1124,14 @@ class Ui:
             return Response(422, {"error": str(exc)})
         log.info("passkey %r added for %s from %s", name, sess.user, req.client)
         return Response(201, pk.public(entry))
+
+
+def demo_ui(env, version: str, data_dir: str, user: str, password: str) -> Ui:
+    """The interface of the demo mode: always on, with the demo account instead of PK95_UI_*, no passkeys, the
+    remembered sessions in data_dir (the demo's temporary directory). PK95_UI_SECURE_COOKIE still applies."""
+    secure = env.get("PK95_UI_SECURE_COOKIE", "").strip().lower() in ("1", "true", "yes", "on")
+    return Ui(Credentials(user, password), version, secure, passkeys=None, passkeys_off=DEMO_LOCKED,
+              data_dir=data_dir, demo=True)
 
 
 def from_env(env, version: str, data_dir: str | None = None) -> Ui | None:
