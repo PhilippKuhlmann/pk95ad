@@ -138,7 +138,10 @@ class UiTest(unittest.TestCase):
         self.assertIn("PK95 AD", html)
         self.assertIn('href="/ui/pk95.css"', html)
         self.assertNotIn("bg-red-50", html)  # no error block before a failed login
-        self.assertIn('autocomplete="username webauthn"', html)
+        # the passkey is offered only below the form, not as a suggestion in the user name field (ui-kit v1.38.3)
+        username = re.search(r'<input[^>]*id="username"[^>]*>', html).group(0)
+        self.assertIn('autocomplete="username"', username)
+        self.assertNotIn("webauthn", username)
         self.assertIn('name="remember" value="1"', html)
         self.assertIn("Mit Passkey anmelden", html)
         self.assertNotRegex(html, r"__[A-Z_]+__")
