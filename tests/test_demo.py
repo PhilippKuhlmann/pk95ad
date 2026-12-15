@@ -232,35 +232,110 @@ class DemoTest(unittest.TestCase):
         for script in self.client.api("GET", "/api/scripts")[1]:
             self.assertEqual(self.client.api("GET", f"/api/scripts/{script['name']}")[0], 200)
 
-    def test_visitors_may_change_things(self):
-        status, user = self.client.api("POST", "/api/users", {"username": "besuch.1", "given_name": "Besuch",
-                                                              "surname": "Eins", "password": "Kennwort-12345"})
-        self.assertEqual(status, 201)
-        self.assertNotIn("password", user)
-        status, _ = self.client.api("PUT", "/api/users/" + user["id"], {"description": "aus der Demo"})
-        self.assertEqual(status, 200)
-        self.assertEqual(self.client.api("POST", "/api/users", {"username": "besuch.1", "password": "x"})[0], 422)
-        status, gpo = self.client.api("POST", "/api/gpos", {"name": "Demo-Richtlinie"})
-        self.assertEqual(status, 201)
-        status, gpo = self.client.api("PUT", f"/api/gpos/{gpo['id']}/settings", {"settings": {"screen_lock_minutes": 5}})
-        self.assertEqual((status, gpo["settings"]["screen_lock_minutes"], gpo["version"]["user"]), (200, 5, 1))
-        root = self.client.api("GET", "/api/ous")[1]["id"]
-        status, _ = self.client.api("POST", f"/api/gpos/{gpo['id']}/links", {"target_id": root})
-        self.assertEqual(status, 201)
-        status, rec = self.client.api("POST", "/api/dns/zones/ad.muster.example/records",
-                                      {"name": "test.ad.muster.example", "type": "A", "value": "192.0.2.7"})
-        self.assertEqual((status, rec["system"]), (201, False))
-        self.assertEqual(self.client.api("DELETE", f"/api/dns/zones/ad.muster.example/records/{rec['id']}")[0], 204)
-        self.assertEqual(self.client.api("PUT", "/api/scripts/demo.bat", {"content": "@echo off\n"})[0], 200)
-        self.assertEqual(self.client.api("DELETE", "/api/scripts/demo.bat")[0], 204)
-        self.assertEqual(self.client.api("PUT", "/api/time", {"servers": ["ntp.example.com"]})[0], 200)
-        self.assertEqual(self.client.api("PUT", "/api/time", {"servers": list(demodata.NTP_SERVERS)})[0], 200)
-        self.assertEqual(self.client.api("DELETE", "/api/users/" + user["id"])[0], 204)
-        self.assertEqual(self.client.api("DELETE", "/api/users/" + demodata.user_id("Administrator"))[0], 403)
+    # --- read-only --------------------------------------------------------------------------------------------
+
+    def state(self):
+        """Everything the fake domain holds, and the files of its temporary directory except the sessions."""
+        d = self.app.running.demo
+        data = {k: v for k, v in vars(d).items() if k not in ("lock", "clock", "_stop", "cfg")}
+        files = {}
+        for folder, _dirs, names in os.walk(d.root):
+            for name in names:
+                if name != ui.SESSIONS_FILE:
+                    with open(os.path.join(folder, name), "rb") as fh:
+                        files[os.path.relpath(os.path.join(folder, name), d.root)] = fh.read()
+        with d.lock:
+            return repr(data), files
+
+    def sample_path(self, template):
+        """A path of the route with ids and names that exist in the sample data."""
+        gpo = next(g for g in self.client.api("GET", "/api/gpos")[1] if g["name"] == "Netzlaufwerke")
+        zone = "ad.muster.example"
+        record = self.client.api("GET", f"/api/dns/zones/{zone}/records")[1]
+        record = (record["items"] if isinstance(record, dict) else record)[0]
+        ids = {"/api/users/": demodata.user_id("a.schmidt"), "/api/groups/": demodata.group_id("Vertrieb"),
+               "/api/computers/": next(iter(self.app.running.demo.computers)), "/api/gpos/": gpo["id"],
+               "/api/ous/": next(c["id"] for c in self.app.running.demo.containers.values() if c["type"] == "ou")}
+        values = {"id": next((v for k, v in ids.items() if template.startswith(k)), ""), "zone": zone,
+                  "rid": record["id"], "target": next(iter(self.app.running.demo.containers)),
+                  "name": self.client.api("GET", "/api/scripts")[1][0]["name"]}
+        path = re.sub(r"\{(\w+):(?:[^{}]|\{[^{}]*\})*\}", lambda m: values[m.group(1)], template)
+        self.assertNotIn("{", path)
+        return path
+
+    def test_every_write_route_is_locked(self):
+        routes_ = [r for r in self.app.running.router().routes if r.method != "GET"]
+        self.assertGreater(len(routes_), 30)
+        before = self.state()
+        for r in routes_:
+            if (r.method, r.path) in demo.ALLOWED_WRITES:
+                continue
+            path = self.sample_path(r.path)
+            self.assertRegex(path, r.pattern)
+            with self.subTest(method=r.method, path=r.path):
+                body = {"name": "x", "username": "x", "password": "Kennwort-12345", "servers": ["ntp.example.com"]}
+                self.assertEqual(self.client.api(r.method, path, body, bearer=TOKEN), (403, LOCKED))
+                self.assertEqual(self.client.api(r.method, path, None, bearer=TOKEN), (403, LOCKED))
+                if r.session and path.startswith("/api/"):
+                    self.assertEqual(self.client.api(r.method, path, body), (403, LOCKED))
+                else:
+                    self.assertEqual(self.client.api(r.method, path, body)[0], 401)  # never with the session
+                self.assertEqual(self.client.call(r.method, path, b"{}")[0].status, 401)  # not signed in
+        self.assertEqual(self.state(), before)
+
+    def test_uploads_are_locked_whatever_the_body(self):
+        before = self.state()
+        headers = {"Cookie": self.client.sid, "X-CSRF-Token": self.client.csrf}
+        for ctype in ("multipart/form-data; boundary=x", "application/octet-stream", "application/json"):
+            resp, data = self.client.call("PUT", "/api/scripts/neu.bat", b"@echo off", {**headers, "Content-Type": ctype})
+            self.assertEqual((resp.status, json.loads(data)), (403, LOCKED))
+        self.assertEqual(self.state(), before)
+
+    def test_every_write_to_the_interface_is_locked(self):
+        headers = {"Cookie": self.client.sid, "X-CSRF-Token": self.client.csrf, "Content-Type": "application/json"}
+        for path in ("/", "/login", "/logout", "/users", "/account", "/account/confirm", "/account/passkeys",
+                     "/account/passkeys/options", "/account/passkeys/abc", "/account/neu", "/login/passkey",
+                     "/login/passkey/options"):
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                if (method, path) in demo.ALLOWED_WRITES:
+                    continue
+                with self.subTest(method=method, path=path):
+                    resp, data = self.client.call(method, path, b"{}", headers)
+                    self.assertEqual((resp.status, json.loads(data)), (403, LOCKED))
+
+    def test_a_new_route_is_locked_by_itself(self):
+        calls = []
+        router = self.app.running.router()
+        router.add("POST", "/api/neu", lambda req: calls.append(req))
+        server = httpapi.serve("127.0.0.1", 0, router, TOKEN, False, self.app.running.web)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            self.assertEqual(Client(server.server_address[1]).api("POST", "/api/neu", {}, bearer=TOKEN), (403, LOCKED))
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(calls, [])
+
+    def test_allowed_writes_work(self):
+        self.assertEqual(demo.ALLOWED_WRITES, {("POST", "/login"), ("POST", "/logout")})  # extend with a reason only
+        before = self.state()
+        visitor = Client(self.client.port)
+        self.assertEqual(visitor.login()[0].status, 303)
+        self.assertEqual(visitor.api("GET", "/api/status")[0], 200)
+        resp, _ = visitor.call("POST", "/logout", urllib.parse.urlencode({"csrf_token": visitor.csrf}),
+                               {"Content-Type": "application/x-www-form-urlencoded", "Cookie": visitor.sid})
+        self.assertEqual(resp.status, 303)
+        self.assertEqual(visitor.api("GET", "/api/status")[0], 401)  # signed out
+        self.assertEqual(self.client.api("GET", "/api/status")[0], 200)  # the other visitors stay signed in
+        self.assertEqual(self.state(), before)
+
+    def test_the_real_app_is_not_read_only(self):
+        self.assertIsNone(httpapi.Router().writes)
 
     def test_dbcheck_job(self):
+        d = self.app.running.demo
         with mock.patch.object(demo, "DBCHECK_SECONDS", 0.05):
-            self.assertEqual(self.client.api("POST", "/api/domain/dbcheck", {"fix": False})[0], 202)
+            d.dbcheck_start(False)  # the daily job; visitors cannot start it
             for _ in range(100):
                 _, job = self.client.api("GET", "/api/domain/dbcheck")
                 if not job["running"]:
@@ -300,9 +375,6 @@ class DemoTest(unittest.TestCase):
                 resp, data = self.client.call(method, path, b"{}", {"Content-Type": "application/json"})
                 self.assertEqual((resp.status, json.loads(data)), (403, LOCKED))
 
-    def test_backup_prepare_is_a_no_op(self):
-        self.assertEqual(self.client.api("POST", "/core/backup/prepare", {}, bearer=TOKEN)[0], 204)
-
     def test_same_routes_as_the_real_app(self):
         def table(router):
             return sorted((r.method, r.pattern.pattern, r.auth, r.session) for r in router.routes)
@@ -323,8 +395,8 @@ class FreshStartTest(unittest.TestCase):
             first = Instance()
             root = first.running.root
             first.client.login()
-            status, user = first.client.api("POST", "/api/users", {"username": "weg.danach", "password": "Ab-12345678"})
-            self.assertEqual(status, 201)
+            user = first.running.demo.user_create({"username": "weg.danach", "password": "Ab-12345678"})
+            self.assertEqual(first.client.api("GET", "/api/users/" + user["id"])[0], 200)
             first.close()
             self.assertFalse(os.path.exists(root))  # the temporary directory is removed at the end
             second = Instance()

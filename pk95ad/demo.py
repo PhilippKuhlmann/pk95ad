@@ -3,16 +3,20 @@
 Nothing real: no Samba is provisioned or started, no chrony, no DNS or NTP query, no event to Core, no outgoing
 connection of any kind. Backend is the in-memory domain below, filled with the sample data of PK95 Core's demo
 (demodata.py) at every start, in a temporary directory, never in the data volume (PK95AD_DATA_DIR, /var/lib/samba,
-/etc/samba stay untouched). Visitors may change things; a restart resets everything.
+/etc/samba stay untouched).
+
+Read-only for visitors: every request that is not GET answers 403 {"error": "In der Demo nicht möglich."}, except
+those in ALLOWED_WRITES. The lock sits in front of the handlers, in the HTTP server (Router.locked) for the API and
+in Ui.handle for the paths of the interface, so a new route is locked without doing anything.
 
 The routes are those of routes.py with the same request and answer shapes, validation and German messages. Where
 the real code is pure it is reused as it is: validate, gpsettings (curated settings over registry.pol entries),
 drives and gpp (Group Policy Preferences XML), gplink (link order and inheritance), dnszone's record checks,
 ntptime's evaluation and sysvol's NETLOGON scripts (in the temporary directory).
 
-Locked in the demo (403 {"error": "In der Demo nicht möglich."}): every way to set a password (user password,
-setup with the Administrator password; there is no UI password change), the offline domain join (exports a machine
-password) and the passkeys of the interface (ui.py). The list with the reasons: docs/design.md → Demo mode.
+The write handlers below are therefore never reached in the demo; the tests of the interface use them as a backend
+without Samba (router().writes = None). Setting a password, the setup and the offline domain join (exports a machine
+password) answer 403 even then. More: docs/design.md → Demo mode.
 """
 
 from __future__ import annotations
@@ -47,6 +51,13 @@ DBCHECK_SECONDS = 3.0
 TICK = 30.0
 DAILY_AT = (3, 30)
 CONTAINER_TYPES = ("domain", "ou", "container", "builtin")
+
+
+# The only requests other than GET that the demo answers (method, path template). Everything else is locked.
+ALLOWED_WRITES = frozenset({
+    ("POST", "/login"),   # signs in: creates the visitor's own session, nothing else (the login limit stays on)
+    ("POST", "/logout"),  # ends the visitor's own session
+})
 
 
 def locked(_req=None):
@@ -1385,8 +1396,9 @@ class Demo:
     # --- routes --------------------------------------------------------------------------------------------
 
     def router(self) -> Router:
-        """The routes of routes.build with the same paths, methods and auth flags, answered by the fake."""
+        """The routes of routes.build with the same paths, methods and auth flags, answered by the fake; read-only."""
         r = Router()
+        r.writes = ALLOWED_WRITES
 
         def add(method: str, path: str, fn, **kw):
             def handler(req):
@@ -1531,7 +1543,7 @@ def start(env, version: str, clock=time.time) -> Running:
     root = tempfile.mkdtemp(prefix="pk95ad-demo-")
     try:
         demo = Demo(root, version, clock)
-        web = ui.demo_ui(env, version, os.path.join(root, "ui"), USER, PASSWORD)
+        web = ui.demo_ui(env, version, os.path.join(root, "ui"), USER, PASSWORD, ALLOWED_WRITES)
     except BaseException:
         shutil.rmtree(root, ignore_errors=True)
         raise

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from .errors import ApiError
+from .errors import DEMO_LOCKED, ApiError
 
 log = logging.getLogger("pk95ad.http")
 
@@ -72,6 +72,7 @@ class Route:
     handler: object
     auth: bool = True
     session: bool = True  # an /api/* route the web interface may call with its session (ui.py)
+    path: str = ""  # the template the pattern was compiled from
 
 
 def compile_path(path: str) -> re.Pattern:
@@ -94,11 +95,17 @@ def compile_path(path: str) -> re.Pattern:
 class Router:
     def __init__(self):
         self.routes: list[Route] = []
+        # Demo mode: the only (method, path template) pairs that may write; every other route that is not GET is
+        # locked before its handler runs, a new one too. None: the normal app, nothing is locked.
+        self.writes: frozenset | None = None
 
     def add(self, method: str, path: str, handler, auth: bool = True, session: bool = True) -> None:
         """path uses {name} for one segment, {name:regex} for a custom pattern (braces may nest).
         session=False: only the bearer token, never the session of the web interface."""
-        self.routes.append(Route(method, compile_path(path), handler, auth, session))
+        self.routes.append(Route(method, compile_path(path), handler, auth, session, path))
+
+    def locked(self, route: Route) -> bool:
+        return self.writes is not None and route.method != "GET" and (route.method, route.path) not in self.writes
 
     def match(self, method: str, path: str):
         allowed = []
@@ -197,6 +204,13 @@ def make_handler(router: Router, token: str, core_mode: bool, ui=None):
                     else:
                         self._error(401, "Nicht angemeldet.")
                     return
+
+            if router.locked(route):  # the demo is read-only; before the body is looked at
+                self._drain()
+                if self.headers.get("Transfer-Encoding"):
+                    self.close_connection = True  # a chunked body was not read
+                self._error(403, DEMO_LOCKED)
+                return
 
             body = None
             if method in ("POST", "PUT", "DELETE", "PATCH"):

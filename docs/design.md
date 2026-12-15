@@ -294,7 +294,7 @@ switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `ht
   (panel "Weiterleitung in PK95 DNS"), "PK95 Time übernehmen" and "Als Netzlaufwerk verteilen" from PK95 File.
 - Screenshots and the UI tests use the demo mode (below): the real interface against the fake domain.
 
-## Demo mode (1.8.0)
+## Demo mode
 
 `PK95_DEMO=1` (`1`, `true`, `yes`, `on`) runs the app as a demo, after the rules of PK95 Core's ui-kit (v1.39.0,
 `ui-kit/README.md` → "Demo mode"): for the PK95 website, a demo server and the screenshots.
@@ -327,36 +327,35 @@ switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `ht
   `PK95AD_TOKEN` (32+ characters); without it every bearer call gets `401`, the session is the only way in.
 - **Under Core** (`PK95_CORE_MODE=1`) `PK95_DEMO` is ignored, with one warning in the log.
 
-Every route of `routes.py` in the demo (locked: `403 {"error": "In der Demo nicht möglich."}`; the pages show the
-error as a toast, `app.js` turns the 403 of the passkey paths into a toast too, since the kit's passkey component
-would read it as an expired session):
+### Read-only (1.9.0)
 
-| Route | In the demo |
+The demo is public, so visitors cannot change anything: every request that is not `GET` (or `HEAD`) answers
+`403 {"error": "In der Demo nicht möglich."}`. The lock is central and denies by default:
+
+- **API:** the HTTP server asks `Router.locked(route)` after the authentication and before it looks at the body
+  (`httpapi.py`). The demo's router carries the allow-list in `Router.writes`; the real app's is `None`, nothing is
+  locked there. A new route in `routes.py` needs a twin in `demo.py` (a test compares the tables) and is locked
+  without doing anything.
+- **Interface:** `Ui.handle` does the same for its own paths (`/login`, `/logout`, `/account/*`, the pages).
+- **Allow-list:** `demo.ALLOWED_WRITES`, the one place, each entry with its reason:
+
+| Allowed | Why it is harmless |
 |---|---|
-| `GET /core/health`, `GET /core/manifest` | as usual (`/core/manifest` with the bearer token) |
-| `POST /core/backup/prepare` | `204`, nothing to stop |
-| `GET /api/setup`, `GET /api/status` | the domain is set up (`ready`), Samba and NTP running |
-| `POST /api/setup` | **locked**: sets the Administrator password |
-| `GET /api/domain`, `GET /api/time` | sample data; resolver and time sources from the fake, nothing queried |
-| `PUT /api/time` | stored in the fake (no chrony, no query of the servers) |
-| `PUT /api/domain/settings` | the forwarder is stored in the fake (no check, no forwarding) |
-| `GET`/`PUT /api/domain/password-policy` | in the fake |
-| `GET`/`POST /api/domain/dbcheck` | a background job in the fake (no `samba-tool`) |
-| `GET`/`POST /api/ous`, `PUT`/`DELETE /api/ous/{id}`, `GET /api/ous/{id}/gpo-inheritance`, `POST /api/move` | in the fake |
-| `GET`/`POST /api/users`, `GET`/`PUT`/`DELETE /api/users/{id}`, `POST /api/users/{id}/unlock`, `PUT /api/users/{id}/groups` | in the fake; the initial password of a new user is checked like the real API wants it, then dropped |
-| `POST /api/users/{id}/password` | **locked**: sets a password |
-| `GET`/`POST /api/groups`, `GET`/`PUT`/`DELETE /api/groups/{id}`, `PUT /api/groups/{id}/members` | in the fake |
-| `GET /api/computers`, `GET`/`PUT`/`DELETE /api/computers/{id}` | in the fake |
-| `POST /api/computers/odj` | **locked**: exports a machine password (bearer token only, as always) |
-| `GET /api/dns/zones`, `GET`/`POST /api/dns/zones/{zone}/records`, `PUT`/`DELETE …/records/{rid}` | in the fake (the zone is not served on port 53) |
-| `GET`/`POST /api/gpos`, `GET /api/gpos/catalog`, `GET`/`PUT`/`DELETE /api/gpos/{id}`, `PUT /api/gpos/{id}/settings`, `GET`/`PUT /api/gpos/{id}/drives`, `GET`/`PUT /api/gpos/{id}/{local-groups,printers,shortcuts}`, `POST /api/gpos/{id}/links`, `PUT`/`DELETE /api/gpos/{id}/links/{target}` | in the fake (no SYSVOL, no ACLs) |
-| `GET /api/scripts`, `GET`/`PUT`/`DELETE /api/scripts/{name}` | files in the temporary directory |
-| `GET /account/passkeys` (interface) | `[]`: no passkeys |
-| `POST /account/passkeys/options`, `POST /account/passkeys`, `PATCH`/`DELETE /account/passkeys/{id}`, `POST /account/confirm`, `GET /login/passkey/options`, `POST /login/passkey` | **locked** |
+| `POST /login` | creates the visitor's own session only; the login limit stays on |
+| `POST /logout` | ends the visitor's own session only |
 
-There is no route to change the password or the user of the interface (they come from the environment). Nothing in
-the API sends anything outside the app (events to Core, "In PK95 DNS eintragen" and similar calls exist only in
-Core), so nothing else needs a lock.
+No route of the API is on it: AD has no test, check or preview that stores nothing. `POST /api/domain/dbcheck` is
+locked too, because its state and last result are shown to every visitor (and `fix` would repair); the daily check
+still runs inside the demo. `POST /core/backup/prepare` is only for Core, which never runs the demo.
+
+Every `GET` works on the sample data: lists, search, filters, paging, the details behind each dialog and the GPO
+editor. Forms can be filled in; saving shows the 403 as a toast (`send()` in `app.js`). Two `GET` paths of the
+interface are special: `/account/passkeys` is always `[]`, `/login/passkey/options` and
+`/account/passkeys/options` are locked. `app.js` turns the 403 of the `/account` paths into a toast, since the kit's
+passkey component would read it as an expired session.
+
+The write handlers of `demo.py` are not reachable in the demo. The tests of the interface use them as a backend
+without Samba (`router.writes = None`).
 
 ## Monitoring and events
 
