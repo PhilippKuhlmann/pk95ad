@@ -228,7 +228,7 @@ Windows clients ignore the change.
 ## Web interface (standalone, optional)
 
 Under PK95 Core, Core shows the AD pages. Without Core the app can serve the same pages itself, in Core's design
-(the ui-kit of PK95 Core, `ui-kit/dist` of v1.39.0 copied to `pk95ad/web/ui`, served under `/ui/`). It is **off
+(the ui-kit of PK95 Core, `ui-kit/dist` of v1.41.0 copied to `pk95ad/web/ui`, served under `/ui/`). It is **off
 unless configured**: only `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH` (bcrypt, `python3-bcrypt` in the image)
 switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `httpapi` never calls into `ui.py`:
 `/` and every route answer as before, in Core mode too.
@@ -241,8 +241,13 @@ switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `ht
 - **Login** `POST /login` (`username`, `password`, `remember`, `csrf_token`), `POST /logout`. The login form carries a token
   that must match the cookie `pk95ad_login` (double submit, `Path=/login`). User and password are compared in constant
   time (SHA-256 digests with `hmac.compare_digest`, or `bcrypt.checkpw`). After 5 failed logins from one address
-  within 15 minutes further attempts answer `429` until the window has passed (behind a reverse proxy all clients
-  share the proxy's address).
+  within 15 minutes further attempts answer `429` until the window has passed.
+- **Visitor address** (login limit and log lines): the direct peer. Behind a reverse proxy all visitors would share
+  its address, so `PK95_TRUSTED_PROXIES` (IPs or CIDRs, empty by default, also used in the demo) names the peers whose
+  `X-Forwarded-For` counts: read from right to left, trusted addresses skipped, the first other one is the visitor
+  (the first entry when all are trusted). What a visitor sends along stands further left and is never reached. No
+  header, or an entry on the way that is no address: the peer. An IPv4-mapped IPv6 address counts as IPv4; an invalid
+  entry of the variable is logged and ignored.
 - **Session**: random 256-bit id in `pk95ad_session` (`HttpOnly`, `SameSite=Strict`, `Path=/`; `Secure` with
   `PK95_UI_SECURE_COOKIE=1` or when the request came with `X-Forwarded-Proto: https`), kept in memory as SHA-256 of
   the id: 12 h without a request or 24 h after the login end it, and so does a restart. With `remember=1`
@@ -296,7 +301,7 @@ switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `ht
 
 ## Demo mode
 
-`PK95_DEMO=1` (`1`, `true`, `yes`, `on`) runs the app as a demo, after the rules of PK95 Core's ui-kit (v1.39.0,
+`PK95_DEMO=1` (`1`, `true`, `yes`, `on`) runs the app as a demo, after the rules of PK95 Core's ui-kit (v1.41.0,
 `ui-kit/README.md` → "Demo mode"): for the PK95 website, a demo server and the screenshots.
 
 - **Nothing real.** `__main__` never builds the `App`: no provisioning, no Samba, no chrony, no domain join, no
@@ -320,7 +325,7 @@ switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `ht
   never read or written, so `docker run --rm -p 8389:8389 -e PK95_DEMO=1 …` needs neither volumes nor the host
   network.
 - **Login** `demo` / `pk95-demo-2026`, without `PK95_UI_PASSWORD` (the `PK95_UI_*` account settings are ignored,
-  `PK95_UI_SECURE_COOKIE` applies). The login page shows both (the `PK95:DEMO` block of `templates/login.html`),
+  `PK95_UI_SECURE_COOKIE` and `PK95_TRUSTED_PROXIES` apply). The login page shows both (the `PK95:DEMO` block of `templates/login.html`),
   every page the demo banner (`templates/layout.html`, also on `/account`); outside the demo both blocks are left
   out. The login limit stays on.
 - **API**: the interface uses its session as always. The bearer API works as without the demo: only with
@@ -351,8 +356,7 @@ still runs inside the demo. `POST /core/backup/prepare` is only for Core, which 
 Every `GET` works on the sample data: lists, search, filters, paging, the details behind each dialog and the GPO
 editor. Forms can be filled in; saving shows the 403 as a toast (`send()` in `app.js`). Two `GET` paths of the
 interface are special: `/account/passkeys` is always `[]`, `/login/passkey/options` and
-`/account/passkeys/options` are locked. `app.js` turns the 403 of the `/account` paths into a toast, since the kit's
-passkey component would read it as an expired session.
+`/account/passkeys/options` are locked; the kit's passkey page shows the reason below the form (kit v1.40.1).
 
 The write handlers of `demo.py` are not reachable in the demo. The tests of the interface use them as a backend
 without Samba (`router.writes = None`).
