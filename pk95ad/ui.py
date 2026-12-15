@@ -19,6 +19,7 @@ import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import logging
 import os
@@ -316,6 +317,49 @@ class LoginLimit:
     def succeeded(self, addr: str) -> None:
         with self._lock:
             self._failures.pop(addr, None)
+
+
+# --- the visitor's address behind a reverse proxy ---------------------------------------------------------------
+
+def _address(text: str):
+    """An IP address, an IPv4-mapped IPv6 address as IPv4; ValueError when it is none."""
+    addr = ipaddress.ip_address(text.strip())
+    return getattr(addr, "ipv4_mapped", None) or addr
+
+
+def trusted_proxies(raw: str) -> tuple:
+    """PK95_TRUSTED_PROXIES: IPs or CIDRs separated by commas; an invalid entry is logged and ignored."""
+    out = []
+    for item in raw.replace(",", " ").split():
+        try:
+            net = ipaddress.ip_network(item, strict=False)
+        except ValueError:
+            log.warning("PK95_TRUSTED_PROXIES: %r is neither an IP address nor a CIDR, ignored", item)
+            continue
+        mapped = getattr(net.network_address, "ipv4_mapped", None)
+        if mapped and net.prefixlen >= 96:
+            net = ipaddress.ip_network((mapped, net.prefixlen - 96))
+        out.append(net)
+    return tuple(out)
+
+
+def visitor_address(peer: str, forwarded: list, proxies: tuple) -> str:
+    """The visitor's address: the peer, unless that is a trusted proxy. Then the last entry of X-Forwarded-For that
+    is not a trusted proxy itself (a proxy appends the address it saw, so what a visitor sends along stands further
+    left and is never reached); the first entry when all are trusted. Without the header, or when an entry on the way
+    is not an address, the peer."""
+    try:
+        addr = _address(peer)
+        if not any(addr in net for net in proxies):
+            return str(addr)
+        client = addr
+        for hop in reversed([h for value in forwarded for h in value.split(",")]):
+            client = _address(hop)
+            if not any(client in net for net in proxies):
+                break
+        return str(client)
+    except ValueError:
+        return peer
 
 
 # --- templates --------------------------------------------------------------------------------------------------
@@ -797,10 +841,12 @@ class Ui:
 
     def __init__(self, credentials: Credentials, version: str, secure_cookie: bool = False, web: str = WEB,
                  passkeys: pk.Passkeys | None = None, passkeys_off: str = pk.OFF_NO_URL, clock=time.time,
-                 data_dir: str | None = None, demo: bool = False, demo_writes: frozenset = frozenset()):
+                 data_dir: str | None = None, demo: bool = False, demo_writes: frozenset = frozenset(),
+                 proxies: tuple = ()):
         self.credentials = credentials
         self.demo = demo                    # demo mode: hint and banner shown, read-only (demo.py)
         self.demo_writes = demo_writes      # the only (method, path) pairs other than GET the demo answers
+        self.proxies = proxies              # trusted_proxies(): whose X-Forwarded-For counts; none by default
         self.version = version
         self.secure_cookie = secure_cookie
         self.passkeys = passkeys            # None: every passkey path answers 404 with passkeys_off
@@ -884,6 +930,8 @@ class Ui:
 
     def handle(self, req: UiRequest) -> Response:
         req.cookies = parse_cookies(req.headers.get("Cookie"))
+        if self.proxies:
+            req.client = visitor_address(req.client, req.headers.get_all("X-Forwarded-For") or [], self.proxies)
         if req.path.startswith("/ui/") or req.path.startswith("/static/"):
             if req.method not in ("GET", "HEAD"):
                 return Response(405, {"error": "Methode nicht erlaubt."}, headers=[("Allow", "GET, HEAD")])
@@ -1132,10 +1180,11 @@ class Ui:
 def demo_ui(env, version: str, data_dir: str, user: str, password: str, writes: frozenset = frozenset()) -> Ui:
     """The interface of the demo mode: always on, with the demo account instead of PK95_UI_*, no passkeys, the
     remembered sessions in data_dir (the demo's temporary directory). Read-only except for writes
-    (demo.ALLOWED_WRITES). PK95_UI_SECURE_COOKIE still applies."""
+    (demo.ALLOWED_WRITES). PK95_UI_SECURE_COOKIE and PK95_TRUSTED_PROXIES still apply."""
     secure = env.get("PK95_UI_SECURE_COOKIE", "").strip().lower() in ("1", "true", "yes", "on")
     return Ui(Credentials(user, password), version, secure, passkeys=None, passkeys_off=DEMO_LOCKED,
-              data_dir=data_dir, demo=True, demo_writes=writes)
+              data_dir=data_dir, demo=True, demo_writes=writes,
+              proxies=trusted_proxies(env.get("PK95_TRUSTED_PROXIES", "")))
 
 
 def from_env(env, version: str, data_dir: str | None = None) -> Ui | None:
@@ -1153,4 +1202,5 @@ def from_env(env, version: str, data_dir: str | None = None) -> Ui | None:
     credentials = Credentials(user, password, password_hash)
     data_dir = data_dir or env.get("PK95AD_DATA_DIR", "") or "/var/lib/pk95ad"
     passkeys, off = pk.setup(env.get("PK95_UI_URL", ""), data_dir)
-    return Ui(credentials, version, secure, passkeys=passkeys, passkeys_off=off, data_dir=data_dir)
+    return Ui(credentials, version, secure, passkeys=passkeys, passkeys_off=off, data_dir=data_dir,
+              proxies=trusted_proxies(env.get("PK95_TRUSTED_PROXIES", "")))
