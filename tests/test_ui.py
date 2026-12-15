@@ -21,8 +21,10 @@ _DEMO_DIR = tempfile.TemporaryDirectory(prefix="pk95ad-test-")
 
 
 def demo_router():
-    """The API of the demo mode (sample data of PK95 Core's demo) as the backend of the pages."""
-    return demo.Demo(tempfile.mkdtemp(dir=_DEMO_DIR.name), "1.5.1").router()
+    """The API of the demo mode (sample data of PK95 Core's demo) as the backend of the pages, here with writes."""
+    router = demo.Demo(tempfile.mkdtemp(dir=_DEMO_DIR.name), "1.5.1").router()
+    router.writes = None
+    return router
 
 
 def start(router, token, core_mode, web):

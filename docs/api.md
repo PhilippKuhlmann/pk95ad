@@ -48,9 +48,8 @@ paths follow the ui-kit README of PK95 Core (docs/design.md → Web interface) a
 
 **Demo mode** (`PK95_DEMO=1`, new in 1.8.0, ignored under Core; docs/design.md → Demo mode): the same routes and
 shapes against a fake domain with sample data, the interface always on (user `demo`, password `pk95-demo-2026`),
-authentication as standalone. Locked with `403 {"error": "In der Demo nicht möglich."}`: `POST /api/setup`,
-`POST /api/users/{id}/password`, `POST /api/computers/odj` and the passkey paths of the interface;
-`POST /core/backup/prepare` answers `204` without doing anything.
+authentication as standalone. Read-only since 1.9.0: after authentication every route that is not `GET` answers
+`403 {"error": "In der Demo nicht möglich."}`, whatever the body, `POST /core/backup/prepare` included.
 
 ## Core protocol routes
 

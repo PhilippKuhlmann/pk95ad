@@ -55,7 +55,7 @@ Zum Ausprobieren ohne eigene Domäne: Mit `PK95_DEMO=1` zeigt PK95 AD die Beispi
 (dieselben Daten wie die Demo von PK95 Core), ohne Samba und ohne Volumes.
 
 ```bash
-docker run --rm -p 8389:8389 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-ad:1.8.0
+docker run --rm -p 8389:8389 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-ad:1.9.0
 ```
 
 Dann <http://localhost:8389> öffnen und mit Benutzer `demo`, Passwort `pk95-demo-2026` anmelden (die
@@ -64,15 +64,14 @@ Anmeldeseite zeigt beides, jede Seite trägt den Hinweis „Demo“).
 - **Nichts ist echt:** Samba und chrony starten nicht, es gibt keinen Domänenbeitritt, keine DNS- oder NTP-Abfrage,
   keine Meldung an Core und keine Verbindung nach außen. Die Daten liegen im Speicher und in einem temporären
   Verzeichnis, nie in den Volumes; das Host-Netz ist nicht nötig.
-- **Ändern erlaubt, Neustart setzt zurück:** Benutzer anlegen, Gruppenrichtlinien bearbeiten, DNS-Einträge pflegen
-  … geht wie gewohnt; jeder Start beginnt wieder mit den Beispieldaten.
-- **Gesperrt** (Antwort „In der Demo nicht möglich.“): Kennwörter setzen (Benutzerkennwort, Einrichtung mit dem
-  Administrator-Kennwort), der Offline-Beitritt `POST /api/computers/odj` (gibt ein Maschinenkennwort heraus) und
-  Passkeys (die Liste bleibt leer, Anlegen geht nicht). Die Sperre nach Fehlversuchen beim Anmelden bleibt aktiv.
+- **Nur lesen** (ab 1.9.0): Alle Seiten, Filter, Suchen und Dialoge lassen sich öffnen und ausfüllen, auch der
+  Editor für Gruppenrichtlinien. Speichern, Anlegen, Löschen und Hochladen beantwortet die Demo mit „In der Demo
+  nicht möglich.“, ebenso Kennwörter, Passkeys und den Offline-Beitritt. Schreibend gehen nur An- und Abmelden. Die
+  Sperre nach Fehlversuchen beim Anmelden bleibt aktiv.
 - Die `PK95_UI_*`-Zugangsdaten gelten in der Demo nicht; die API mit Bearer-Token nur mit `PK95AD_TOKEN`. Unter
   PK95 Core (`PK95_CORE_MODE=1`) wird `PK95_DEMO` ignoriert.
 
-Alle Routen und was die Demo mit ihnen macht: [docs/design.md → Demo mode](docs/design.md#demo-mode-180).
+Alle Routen und was die Demo mit ihnen macht: [docs/design.md → Demo mode](docs/design.md#demo-mode).
 
 ## Installation über PK95 Core (empfohlen)
 

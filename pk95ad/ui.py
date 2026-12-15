@@ -797,9 +797,10 @@ class Ui:
 
     def __init__(self, credentials: Credentials, version: str, secure_cookie: bool = False, web: str = WEB,
                  passkeys: pk.Passkeys | None = None, passkeys_off: str = pk.OFF_NO_URL, clock=time.time,
-                 data_dir: str | None = None, demo: bool = False):
+                 data_dir: str | None = None, demo: bool = False, demo_writes: frozenset = frozenset()):
         self.credentials = credentials
-        self.demo = demo                    # demo mode: hint and banner shown, passkeys locked (demo.py)
+        self.demo = demo                    # demo mode: hint and banner shown, read-only (demo.py)
+        self.demo_writes = demo_writes      # the only (method, path) pairs other than GET the demo answers
         self.version = version
         self.secure_cookie = secure_cookie
         self.passkeys = passkeys            # None: every passkey path answers 404 with passkeys_off
@@ -890,6 +891,8 @@ class Ui:
             if hit is None:
                 return Response(404, {"error": "Nicht gefunden."})
             return Response(200, hit[0], hit[1])
+        if self.demo and req.method not in ("GET", "HEAD") and (req.method, req.path) not in self.demo_writes:
+            return Response(403, {"error": DEMO_LOCKED})
         try:
             if req.path in ("/login/passkey", "/login/passkey/options"):
                 return self._passkey_login(req)
@@ -1064,7 +1067,7 @@ class Ui:
         if not hmac.compare_digest(given.encode("utf-8"), sess.csrf.encode("utf-8")):
             return Response(403, {"error": "Ungültiges CSRF-Token."})
         method = "GET" if req.method == "HEAD" else req.method
-        if self.demo:  # no passkeys in the demo: the list is empty, adding, removing and confirming are locked
+        if self.demo:  # no passkeys in the demo: the list is empty, the options for a new one are locked
             if path == "/account/passkeys" and method == "GET":
                 return Response(200, [])
             return Response(403, {"error": DEMO_LOCKED})
@@ -1126,12 +1129,13 @@ class Ui:
         return Response(201, pk.public(entry))
 
 
-def demo_ui(env, version: str, data_dir: str, user: str, password: str) -> Ui:
+def demo_ui(env, version: str, data_dir: str, user: str, password: str, writes: frozenset = frozenset()) -> Ui:
     """The interface of the demo mode: always on, with the demo account instead of PK95_UI_*, no passkeys, the
-    remembered sessions in data_dir (the demo's temporary directory). PK95_UI_SECURE_COOKIE still applies."""
+    remembered sessions in data_dir (the demo's temporary directory). Read-only except for writes
+    (demo.ALLOWED_WRITES). PK95_UI_SECURE_COOKIE still applies."""
     secure = env.get("PK95_UI_SECURE_COOKIE", "").strip().lower() in ("1", "true", "yes", "on")
     return Ui(Credentials(user, password), version, secure, passkeys=None, passkeys_off=DEMO_LOCKED,
-              data_dir=data_dir, demo=True)
+              data_dir=data_dir, demo=True, demo_writes=writes)
 
 
 def from_env(env, version: str, data_dir: str | None = None) -> Ui | None:

@@ -80,6 +80,10 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -b jar -H "X-CSRF-Token: $token" \
             -H 'Content-Type: application/json' -d '{"password": "Kennwort-12345"}' \
             $B/api/users/94c972a1-71f7-4814-ac72-77da350a95cb/password)" = 403
+          # read-only: saving answers 403 and nothing is stored
+          curl -s -b jar -H "X-CSRF-Token: $token" -H 'Content-Type: application/json' \
+            -d '{"username": "ci.besuch", "password": "Kennwort-12345"}' $B/api/users | grep -q 'In der Demo nicht'
+          curl -fs -b jar -H "X-CSRF-Token: $token" "$B/api/users?search=ci.besuch" | grep -q '"total": 0'
           docker exec pk95demo sh -c 'cat /proc/[0-9]*/comm 2>/dev/null' | tee procs.txt
           if grep -Eq '^(samba|smbd|nmbd|winbindd|chronyd)$' procs.txt; then echo 'Samba or chrony runs in the demo'; exit 1; fi
           docker exec pk95demo sh -c 'test -z "$(ls -A /var/lib/pk95ad)" && test ! -e /var/lib/samba/private/sam.ldb && test ! -e /etc/samba/smb.conf'
@@ -131,7 +135,7 @@ jobs:
           # Debian packages for both architectures (Raspberry Pi, ARM VPS); the app is plain Python.
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.version || '1.8.0' }}
+          build-args: VERSION=${{ startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.version || '1.9.0' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
