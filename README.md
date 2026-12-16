@@ -377,3 +377,10 @@ PK95_DEMO=1 PK95AD_LISTEN=127.0.0.1:8390 python3 -m pk95ad   # Demo: Oberfläche
 Die Unit-Tests laufen ohne Samba. Der Ende-zu-Ende-Test `tests/integration/run.py` läuft in GitHub Actions gegen
 das gebaute Image unter `userns-remap` (wie im unprivilegierten LXC): Er richtet eine Domäne ein und prüft alle
 API-Bereiche, die NT-ACLs, Backup und Neustart.
+
+## Lizenz
+
+PK95 AD ist freie Software unter der [GNU Affero General Public License, Version 3](LICENSE)
+(AGPL-3.0-only), Copyright © 2026 Philipp Kuhlmann. Du darfst es nutzen, ändern und weitergeben. Gibst du es weiter
+oder bietest du eine geänderte Version über ein Netzwerk an, gehört der Quellcode unter derselben Lizenz dazu.
+Mitgelieferte Bibliotheken, Schriften und Daten behalten ihre eigenen Lizenzen.
