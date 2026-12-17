@@ -227,11 +227,11 @@ Windows clients ignore the change.
 
 ## Web interface (standalone, optional)
 
-Under PK95 Core, Core shows the AD pages. Without Core the app can serve the same pages itself, in Core's design
-(the ui-kit of PK95 Core, `ui-kit/dist` of v1.41.0 copied to `pk95ad/web/ui`, served under `/ui/`). It is **off
-unless configured**: only `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH` (bcrypt, `python3-bcrypt` in the image)
-switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them `httpapi` never calls into `ui.py`:
-`/` and every route answer as before, in Core mode too.
+Under PK95 Core, Core shows the AD pages. Without Core the app can serve the same pages itself, in Core's design (the
+ui-kit of PK95 Core, `ui-kit/dist` of v1.42.1 copied to `pk95ad/web/ui`, of `plans/` only AD's two drawings for the
+login page, served under `/ui/`). It is **off unless configured**: only `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH`
+(bcrypt, `python3-bcrypt` in the image) switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them
+`httpapi` never calls into `ui.py`: `/` and every route answer as before, in Core mode too.
 
 - **Pages** (`pk95ad/web/pages/<page>.html`): the content of Core's AD pages (titles, texts, columns, order), with
   the kit's `layout.html` around them. The placeholders of the kit are filled in Python (`ui.fill`, one pass, values
