@@ -55,7 +55,7 @@ Zum Ausprobieren ohne eigene Domäne: Mit `PK95_DEMO=1` zeigt PK95 AD die Beispi
 (dieselben Daten wie die Demo von PK95 Core), ohne Samba und ohne Volumes.
 
 ```bash
-docker run --rm -p 8389:8389 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-ad:1.10.0
+docker run --rm -p 8389:8389 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-ad:1.11.0
 ```
 
 Dann <http://localhost:8389> öffnen und mit Benutzer `demo`, Passwort `pk95-demo-2026` anmelden (die
@@ -365,7 +365,7 @@ Gut zu wissen:
 Reines Python 3 (nur Standardbibliothek) plus die Samba-Bindings aus Debian (`python3-samba`); `python3-bcrypt` nur
 für `PK95_UI_PASSWORD_HASH`, `webauthn` 2.2.0 (py_webauthn, mit `python3-cryptography`, `python3-cbor2`,
 `python3-asn1crypto` und `python3-openssl` aus Debian) nur für die Passkeys. Die Oberfläche ist das UI-Kit von PK95
-Core (`ui-kit/dist` aus v1.41.0 in `pk95ad/web/ui`), die Seiten liegen in `pk95ad/web/pages` und
+Core (`ui-kit/dist` aus v1.42.1 in `pk95ad/web/ui`), die Seiten liegen in `pk95ad/web/pages` und
 `pk95ad/web/static/app.js` (docs/design.md → Web interface).
 
 ```bash

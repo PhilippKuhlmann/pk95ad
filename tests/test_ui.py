@@ -271,6 +271,19 @@ class UiTest(unittest.TestCase):
         self.assertEqual(self.client.call("GET", "/users", headers={"Cookie": sid})[0].getheader("Location"), "/login")
         self.assertEqual(self.client.call("GET", "/api/users", headers={"Cookie": sid, "X-CSRF-Token": csrf})[0].status, 401)
 
+    def test_login_drawing(self):
+        """The app's animated drawing next to the login card (ui-kit v1.42.1), light and dark, without a login."""
+        _, page = self.client.call("GET", "/login")
+        sources = re.findall(r'<img src="(/ui/plans/[^"]+)"', page.decode())
+        self.assertEqual(sources, ["/ui/plans/ad.svg", "/ui/plans/ad-dark.svg"])
+        for path in sources:
+            with self.subTest(path=path):
+                resp, data = self.client.call("GET", path)
+                self.assertEqual((resp.status, resp.getheader("Content-Type")), (200, "image/svg+xml"))
+                self.assertIn(b"<svg", data[:200])
+        self.assertIn("img-src 'self' data:;", ui.CSP)  # enough for the drawing, nothing loosened
+        self.assertEqual(self.client.call("GET", "/ui/plans/dns.svg")[0].status, 404)  # only our own
+
     def test_static_files(self):
         resp, data = self.client.call("GET", "/ui/pk95.css")
         self.assertEqual(resp.status, 200)
