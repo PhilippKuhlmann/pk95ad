@@ -172,6 +172,19 @@ def main():
     da = next(g for g in groups["items"] if g["name"] == "Domain Admins")
     check(da["builtin"], "Domain Admins is builtin")
     call("DELETE", f"/api/groups/{da['id']}", expect=403)
+    # Builtin\Users has system members (Authenticated Users, Interactive): saving its list keeps them (1.11.2)
+    _, groups = call("GET", "/api/groups?search=users&scope=builtin_local", expect=200)
+    bu = next(g for g in groups["items"] if g["name"] == "Users")
+    _, bu = call("GET", f"/api/groups/{bu['id']}", expect=200)
+    foreign = sorted(m["id"] for m in bu["members"] if m["kind"] == "foreign")
+    check(len(foreign) >= 1, f"Builtin\\Users has system members ({len(foreign)})")
+    listed = [m["id"] for m in bu["members"] if not m.get("primary")]
+    _, bu2 = call("PUT", f"/api/groups/{bu['id']}/members", {"member_ids": listed}, expect=200)
+    _, bu3 = call("PUT", f"/api/groups/{bu['id']}/members",
+                  {"member_ids": [m["id"] for m in bu2["members"] if m["kind"] != "foreign" and not m.get("primary")]},
+                  expect=200)
+    check(sorted(m["id"] for m in bu3["members"] if m["kind"] == "foreign") == foreign,
+          "system members of Builtin\\Users kept, with and without them in the list")
 
     print("== users")
     _, u = call("POST", "/api/users", {"username": "max", "given_name": "Max", "surname": "Muster",
@@ -226,6 +239,18 @@ def main():
           "A record updated")
     soa = next(r for r in recs if r["type"] == "SOA")
     call("DELETE", f"/api/dns/zones/{REALM}/records/{soa['id']}", expect=403)
+    # own records with an underscore can be changed; the DC's service records stay protected (1.11.2)
+    _, dmarc = call("POST", f"/api/dns/zones/{REALM}/records",
+                    {"name": f"_dmarc.{REALM}", "type": "TXT", "value": "v=DMARC1; p=none"}, expect=201)
+    check(dmarc["system"] is False, "_dmarc is not a system record")
+    _, dmarc = call("PUT", f"/api/dns/zones/{REALM}/records/{dmarc['id']}",
+                    {"name": f"_dmarc.{REALM}", "type": "TXT", "value": "v=DMARC1; p=quarantine"}, expect=200)
+    call("DELETE", f"/api/dns/zones/{REALM}/records/{dmarc['id']}", expect=204)
+    ldap = next(r for r in recs if r["name"] == f"_ldap._tcp.{REALM}" and r["type"] == "SRV")
+    check(ldap["system"] is True, "_ldap._tcp stays a system record")
+    call("DELETE", f"/api/dns/zones/{REALM}/records/{ldap['id']}", expect=403)
+    call("POST", f"/api/dns/zones/{REALM}/records", {"name": f"_ldap._tcp.{REALM}", "type": "SRV",
+                                                     "value": f"nas.{REALM}", "port": 389}, expect=422)
     call("DELETE", f"/api/dns/zones/{REALM}/records/{rec['id']}", expect=204)
     dexec("sh", "-c", f"host -p 5300 -t A dc1.{REALM} 127.0.0.1 || nslookup -port=5300 dc1.{REALM} 127.0.0.1")
 

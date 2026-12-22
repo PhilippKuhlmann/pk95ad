@@ -661,6 +661,14 @@ def group_update(s: Session, oid: str, body: dict) -> dict:
     return group_get(s, oid)
 
 
+def _replaceable_member(s: Session, dn: str) -> bool:
+    """Users, groups and computers are what a member list replaces. Other members (foreign security principals
+    such as Authenticated Users in Builtin\\Users) cannot be chosen in an editor, so leaving them out of a list never
+    removes them. A member that no longer resolves is removed as before."""
+    m = s.by_dn(dn, ["objectClass"])
+    return m is None or s.kind(m) in ("user", "group", "computer")
+
+
 def _set_members(s: Session, msg, ids) -> None:
     f = Fields()
     if not isinstance(ids, list):
@@ -668,6 +676,7 @@ def _set_members(s: Session, msg, ids) -> None:
         f.raise_if_any()
     targets = {}
     gdn = str(msg.dn)
+    current = {dn.lower(): dn for dn in s.vals(msg, "member")}
     group_rid = s.rid(s.sid(msg)) if s.sid(msg).startswith(s.domain_sid + "-") else -1
     for i, mid in enumerate(ids):
         try:
@@ -679,6 +688,8 @@ def _set_members(s: Session, msg, ids) -> None:
             continue  # member through its primary group: never written as a direct member
         kind = s.kind(m)
         if kind not in ("user", "group", "computer"):
+            if str(m.dn).lower() in current:
+                continue  # a system member such as Authenticated Users: kept as it is, see below
             f.add(f"member_ids.{i}", "Nur Benutzer, Gruppen und Computer können Mitglied sein.")
             continue
         if kind == "group":
@@ -692,9 +703,8 @@ def _set_members(s: Session, msg, ids) -> None:
                 continue
         targets[str(m.dn).lower()] = str(m.dn)
     f.raise_if_any()
-    current = {dn.lower(): dn for dn in s.vals(msg, "member")}
     add = [dn for key, dn in targets.items() if key not in current]
-    delete = [dn for key, dn in current.items() if key not in targets]
+    delete = [dn for key, dn in current.items() if key not in targets and _replaceable_member(s, dn)]
     try:
         s.modify_values(msg.dn, "member", add=add, delete=delete)
     except s.ldb.LdbError as exc:
@@ -839,15 +849,14 @@ def compose_odj(s: Session, name: str, password: str, run=subprocess.run) -> str
     return blob
 
 
-def odj_flow(create, compose, rollback):
-    """create() -> (dn, created, password); compose(password) -> blob; on failure a created account is deleted."""
-    dn, created, password = create()
-    try:
-        return dn, created, compose(password)
-    except Exception:
-        if created:
-            rollback(dn)
-        raise
+def odj_flow(write, compose):
+    """compose(password) -> blob first: composeodj works locally and changes nothing, so if it fails an existing
+    account keeps its password and the computer stays joined. Only then write(password) -> (dn, created) creates or
+    resets the account with the same password."""
+    password = machine_password()
+    blob = compose(password)
+    dn, created = write(password)
+    return dn, created, blob
 
 
 def computer_odj(s: Session, body: dict, compose=compose_odj) -> dict:
@@ -882,8 +891,7 @@ def computer_odj(s: Session, body: dict, compose=compose_odj) -> dict:
             raise ApiError(409, f"Das Computerkonto {name.upper()} gibt es bereits.")
     spns = [f"HOST/{name}", f"HOST/{dns}", f"RestrictedKrbHost/{name}", f"RestrictedKrbHost/{dns}"]
 
-    def create():
-        password = machine_password()
+    def write(password):
         pwd = ('"' + password + '"').encode("utf-16-le")
         if existing is not None:  # reset: new password, the old join stops working on purpose
             attrs = {"unicodePwd": pwd, "dNSHostName": dns, "servicePrincipalName": spns,
@@ -891,7 +899,7 @@ def computer_odj(s: Session, body: dict, compose=compose_odj) -> dict:
             if desc:
                 attrs["description"] = desc
             s.replace(existing.dn, attrs)
-            return existing.dn, False, password
+            return existing.dn, False
         dn = s.child_dn(parent, "CN", name.upper())
         if s.exists(dn):
             raise ApiError(409, f"In diesem Container gibt es schon ein Objekt {name.upper()}.")
@@ -901,12 +909,14 @@ def computer_odj(s: Session, body: dict, compose=compose_odj) -> dict:
         if desc:
             msg["description"] = desc
         s.db.add(msg)
-        return dn, True, password
+        return dn, True
 
     try:
-        dn, created, blob = odj_flow(create, lambda pw: compose(s, name, pw), lambda dn: s.db.delete(dn))
+        dn, created, blob = odj_flow(write, lambda pw: compose(s, name, pw))
     except OdjError as exc:
-        raise ApiError(500, f"Die Offline-Join-Datei konnte nicht erstellt werden; das Konto wurde nicht angelegt. {exc}")
+        what = ("das Konto ist unverändert, der bisherige Beitritt gilt weiter" if existing is not None
+                else "das Konto wurde nicht angelegt")
+        raise ApiError(500, f"Die Offline-Join-Datei konnte nicht erstellt werden; {what}. {exc}")
     st = s.settings
     return {"computer": _computer(s, s.by_dn(dn, COMPUTER_ATTRS), details=True), "created": created, "odj": blob,
             "domain": {"realm": s.realm, "netbios_domain": st.get("netbios_domain", ""),

@@ -1,9 +1,10 @@
-"""Offline domain join (1.5.0): password handling, composeodj call, rollback, no secrets in logs."""
+"""Offline domain join (1.5.0): password handling, composeodj call, blob before account, no secrets in logs."""
 
 import base64
 import logging
 import subprocess
 import unittest
+from unittest import mock
 
 from pk95ad import accounts
 
@@ -63,21 +64,16 @@ class OdjTest(unittest.TestCase):
         with self.assertRaises(accounts.OdjError):
             accounts.compose_odj(FakeSession(), "files", "x", run=lambda a, **k: subprocess.CompletedProcess(a, 0, "%%%", ""))
 
-    def test_flow_rolls_back_a_created_account(self):
-        deleted = []
+    def test_flow_writes_nothing_when_compose_fails(self):
+        written = []
 
         def failing(pw):
             raise accounts.OdjError("composeodj kaputt")
 
         with self.assertRaises(accounts.OdjError):
-            accounts.odj_flow(lambda: ("CN=FILES", True, "pw"), failing, deleted.append)
-        self.assertEqual(deleted, ["CN=FILES"])
-        # A reset (existing account) is not deleted.
-        with self.assertRaises(accounts.OdjError):
-            accounts.odj_flow(lambda: ("CN=OLD", False, "pw"), failing, deleted.append)
-        self.assertEqual(deleted, ["CN=FILES"])
-        self.assertEqual(accounts.odj_flow(lambda: ("CN=NEW", True, "pw"), lambda pw: BLOB, deleted.append),
-                         ("CN=NEW", True, BLOB))
+            accounts.odj_flow(lambda pw: written.append(pw) or ("CN=FILES", True), failing)
+        self.assertEqual(written, [])
+        self.assertEqual(accounts.odj_flow(lambda pw: ("CN=NEW", True), lambda pw: BLOB), ("CN=NEW", True, BLOB))
 
     def test_no_secret_in_logs(self):
         records = []
@@ -92,10 +88,10 @@ class OdjTest(unittest.TestCase):
         old = root.level
         root.setLevel(logging.DEBUG)
         try:
-            accounts.odj_flow(lambda: ("CN=NEW", True, "Secret-Pw-1"),
-                              lambda pw: accounts.compose_odj(FakeSession(), "files", pw, run=lambda a, **k:
-                                                              subprocess.CompletedProcess(a, 0, BLOB, "")),
-                              lambda dn: None)
+            with mock.patch.object(accounts, "machine_password", lambda: "Secret-Pw-1"):
+                accounts.odj_flow(lambda pw: ("CN=NEW", True),
+                                  lambda pw: accounts.compose_odj(FakeSession(), "files", pw, run=lambda a, **k:
+                                                                  subprocess.CompletedProcess(a, 0, BLOB, "")))
         finally:
             root.removeHandler(handler)
             root.setLevel(old)

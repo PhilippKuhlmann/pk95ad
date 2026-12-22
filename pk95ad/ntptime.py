@@ -31,9 +31,13 @@ def _server_error(value) -> tuple[str, str | None]:
         return "", "Bitte einen Hostnamen oder eine IP-Adresse angeben."
     v = value.strip().lower().rstrip(".")
     try:
-        return str(ipaddress.ip_address(v)), None
+        addr = ipaddress.ip_address(v)
     except ValueError:
-        pass
+        addr = None
+    if addr is not None:
+        if getattr(addr, "scope_id", None) is not None:
+            return v, "IPv6-Adressen ohne Zonenangabe (%…) angeben."
+        return str(addr), None
     labels = v.split(".")
     if len(v) > 253 or len(labels) < 2 or not all(_LABEL.match(x) for x in labels) or labels[-1].isdigit():
         return v, "Ungültiger Server: Hostname (z. B. de.pool.ntp.org) oder IP-Adresse, ohne Port und Optionen."
