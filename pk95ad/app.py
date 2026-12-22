@@ -11,8 +11,8 @@ from . import VERSION, events, ntptime, resolver, smbconf, validate
 from .directory import Directory
 from .errors import NOT_READY, conflict, invalid
 from .monitor import DbCheck, Monitor
-from .provision import Setup
-from .store import load_json, now_ms, save_json, write_text
+from .provision import Setup, domain_database, load_settings, setup_unfinished
+from .store import now_ms, save_json, write_text
 from .supervisor import Process, probe
 
 log = logging.getLogger("pk95ad.app")
@@ -44,7 +44,7 @@ class App:
         os.makedirs(cfg.data_dir, exist_ok=True)
         self.events = sender or events.Sender(cfg.core_url if cfg.core_mode else "", cfg.token)
         self.started_at = now_ms()
-        self.settings = load_json(cfg.path("settings.json"), None)
+        self.settings = load_settings(cfg)
         self.directory = Directory(cfg, lambda: self.settings)
         self.setup = Setup(self)
         self.monitor = Monitor(self)
@@ -62,11 +62,20 @@ class App:
     def state(self) -> str:
         if self.setup.running:
             return "provisioning"
-        if self.settings and os.path.exists(os.path.join(self.cfg.samba_dir, "private", "sam.ldb")):
-            return "ready"
+        if domain_database(self.cfg):
+            # A database with the mark of an unfinished setup is ours to remove; one without it is a domain.
+            # Without valid settings that domain cannot run, and the wizard must not offer to replace it.
+            if self.settings and not setup_unfinished(self.cfg):
+                return "ready"
+            return "failed"
         if self.setup.state == "failed":
             return "failed"
         return "unconfigured"
+
+    def existing_domain(self) -> bool:
+        """A finished domain whose settings are missing or unreadable: the setup must not delete it."""
+        return not self.setup.running and domain_database(self.cfg) and not setup_unfinished(self.cfg) \
+            and not self.settings
 
     def require_ready(self) -> None:
         if self.state() != "ready":

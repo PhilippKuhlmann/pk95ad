@@ -55,7 +55,7 @@ Zum Ausprobieren ohne eigene Domäne: Mit `PK95_DEMO=1` zeigt PK95 AD die Beispi
 (dieselben Daten wie die Demo von PK95 Core), ohne Samba und ohne Volumes.
 
 ```bash
-docker run --rm -p 8389:8389 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-ad:1.11.0
+docker run --rm -p 8389:8389 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-ad:1.11.1
 ```
 
 Dann <http://localhost:8389> öffnen und mit Benutzer `demo`, Passwort `pk95-demo-2026` anmelden (die
@@ -356,6 +356,9 @@ Gut zu wissen:
   ist das unkritisch; braucht man Einträge, legt man sie unter **DNS** an (`/api/dns/…`).
 - **Mitgliedsserver** wie PK95 File treten per Offline-Beitritt bei (`POST /api/computers/odj`), ohne
   Administrator-Kennwort.
+- **Einstellungen weg, Domäne noch da:** Fehlt `settings.json` im Datenverzeichnis oder ist sie beschädigt,
+  während die Domänendatenbank noch existiert, sperrt PK95 AD die Einrichtung, statt die Domäne zu überschreiben
+  (ab 1.11.1). Die Seite **Domäne** sagt dann, was fehlt: die Datei aus einer Sicherung zurückholen und neu starten.
 - Aufbau, Netz, LXC-Annahmen, Unix-IDs und Backup im Detail: [docs/design.md](docs/design.md).
   Katalog-Eintrag für PK95 Core: [catalog/ad.yaml](catalog/ad.yaml). Image: `ghcr.io/philippkuhlmann/pk95-ad`
   (amd64, arm64).

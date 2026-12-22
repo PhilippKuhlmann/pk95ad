@@ -516,6 +516,26 @@ def main():
     _, u2 = call("GET", "/api/users?search=administrator", expect=200)
     check(u2["total"] == 1, "data survived restart")
 
+    print("== settings lost, domain kept: no new setup over it (1.11.1)")
+    dexec("mv", "/var/lib/pk95ad/settings.json", "/var/lib/pk95ad/settings.json.ci")
+    subprocess.run(["docker", "restart", CONTAINER], check=True)
+    time.sleep(2)
+    wait(_alive, "health without settings", 120)
+    _, st = call("GET", "/api/setup", expect=200)
+    check(st["state"] == "failed" and st["existing_domain"] is True and "settings.json" in st["error"],
+          "existing domain reported")
+    call("POST", "/api/setup", {"realm": REALM, "netbios_domain": "PK95TEST", "hostname": "dc1", "host_ip": ip,
+                                "admin_password": PASSWORD}, expect=409)
+    dexec("test", "-s", "/var/lib/samba/private/sam.ldb")
+    dexec("test", "!", "-e", "/var/lib/samba/.pk95ad-setup-unfinished")
+    dexec("mv", "/var/lib/pk95ad/settings.json.ci", "/var/lib/pk95ad/settings.json")
+    subprocess.run(["docker", "restart", CONTAINER], check=True)
+    time.sleep(2)
+    wait(_alive, "health with settings back", 120)
+    wait(lambda: call("GET", "/api/status")[1]["samba"]["services"]["ldap"], "LDAP with settings back", 180)
+    _, u3 = call("GET", "/api/users?search=administrator", expect=200)
+    check(u3["total"] == 1, "domain back after restoring settings.json")
+
     types = {e["type"] for e in EVENTS}
     if "ad.setup.done" in types:
         print("  ok: event ad.setup.done delivered to Core")

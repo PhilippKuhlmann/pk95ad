@@ -948,7 +948,8 @@ class Demo:
 
     def setup_info(self) -> dict:
         done = self.ago(92 * d.DAY)
-        return {"state": "ready", "error": "", "started_at": done - 71000, "finished_at": done, "log": [],
+        return {"state": "ready", "error": "", "existing_domain": False, "started_at": done - 71000,
+                "finished_at": done, "log": [],
                 "defaults": {"hostname": d.DC_HOST, "host_ips": [d.DC_IP], "dns_forwarder": "127.0.0.1"},
                 "domain": self.domain_brief()}
 

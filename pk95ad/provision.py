@@ -22,11 +22,43 @@ from .supervisor import tcp_open
 log = logging.getLogger("pk95ad.setup")
 
 MAX_LOG = 200
+# In <samba_dir> from the start of a setup until it has finished: what is there with this mark is the rest of an
+# unfinished attempt and may be removed. It lives next to the domain, not in the data directory, so losing
+# settings.json can never make a finished domain look like such a rest.
+UNFINISHED = ".pk95ad-setup-unfinished"
+SETTINGS_KEYS = ("realm", "netbios_domain", "hostname", "host_ip", "dns_forwarder")
 SKIP_IFACES = ("docker", "br-", "veth", "virbr", "cni", "flannel", "cali", "vxlan", "kube")
 
 
 class SetupError(Exception):
     """A failed setup step with a German message."""
+
+
+def domain_database(cfg) -> bool:
+    return os.path.exists(os.path.join(cfg.samba_dir, "private", "sam.ldb"))
+
+
+def setup_unfinished(cfg) -> bool:
+    return os.path.exists(os.path.join(cfg.samba_dir, UNFINISHED))
+
+
+def load_settings(cfg) -> dict | None:
+    """settings.json, or None when it is missing, unreadable or incomplete (the file itself is left alone)."""
+    path = cfg.path("settings.json")
+    data = load_json(path, None)
+    if isinstance(data, dict) and all(isinstance(data.get(k), str) and data[k] for k in SETTINGS_KEYS):
+        return data
+    if os.path.exists(path):
+        log.error("%s is unreadable or incomplete", path)
+    return None
+
+
+def existing_domain_message(cfg) -> str:
+    return (f"Die Domänendatenbank ist vorhanden, aber die Einstellungen von PK95 AD fehlen oder sind unlesbar "
+            f"({cfg.path('settings.json')}). Eine neue Einrichtung würde die bestehende Domäne löschen und ist "
+            "deshalb gesperrt. Stelle die Datei aus einer Sicherung wieder her, etwa aus der Sicherung in "
+            "PK95 Core, und starte PK95 AD neu. Soll die Domäne wirklich verworfen werden, leere vorher von Hand "
+            f"das Samba-Verzeichnis ({cfg.samba_dir}).")
 
 
 def host_ipv4s() -> list[str]:
@@ -116,10 +148,13 @@ def check_filesystem(samba_dir: str, say) -> None:
 
 
 def wipe(cfg) -> None:
+    """Remove the rest of an unfinished setup (only ever called with the UNFINISHED mark set, which stays)."""
     for d in (cfg.samba_dir, cfg.cache_dir):
         if not os.path.isdir(d):
             continue
         for entry in os.listdir(d):
+            if d == cfg.samba_dir and entry == UNFINISHED:
+                continue
             p = os.path.join(d, entry)
             if os.path.isdir(p) and not os.path.islink(p):
                 shutil.rmtree(p)
@@ -150,13 +185,20 @@ class Setup:
 
     def info(self) -> dict:
         st = self.app.state()
+        existing = self.app.existing_domain()
         domain = None
         if st == "ready" and self.app.settings:
             s = self.app.settings
             domain = {k: s.get(k, "") for k in ("realm", "netbios_domain", "hostname", "host_ip")}
+        error = ""
+        if existing:
+            error = existing_domain_message(self.app.cfg)
+        elif st == "failed":
+            error = self.error or "Die Einrichtung wurde nicht abgeschlossen. Bitte erneut starten."
         return {
             "state": st,
-            "error": self.error if st == "failed" else "",
+            "error": error,
+            "existing_domain": existing,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "log": list(self.log),
@@ -180,7 +222,16 @@ class Setup:
                 raise conflict("Die Einrichtung läuft bereits.")
             if st == "ready":
                 raise conflict("Die Domäne ist schon eingerichtet.")
+            if self.app.existing_domain():
+                raise conflict(existing_domain_message(self.app.cfg))
             req = check_request(body, host_ipv4s())
+            try:
+                os.makedirs(self.app.cfg.samba_dir, exist_ok=True)
+                with open(os.path.join(self.app.cfg.samba_dir, UNFINISHED), "w", encoding="utf-8") as fh:
+                    fh.write(f"{now_ms()}\n")
+            except OSError as exc:
+                raise conflict(f"Das Samba-Verzeichnis {self.app.cfg.samba_dir} ist nicht beschreibbar: "
+                               f"{exc.strerror}.") from exc
             self.running = True
             self.state = "provisioning"
             self.error = ""
@@ -274,6 +325,12 @@ class Setup:
                 raise SetupError(ev["message"])
             self.say(f"Unix-IDs: {lower}–{upper}, bisher {len(xids)} vergeben (höchste {max(xids, default=0)}).")
 
+            try:
+                os.unlink(os.path.join(cfg.samba_dir, UNFINISHED))
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                raise SetupError(f"Die Einrichtung lässt sich nicht als fertig markieren: {exc.strerror}.") from exc
             with self._lock:
                 self.state = "ready"
                 self.running = False
