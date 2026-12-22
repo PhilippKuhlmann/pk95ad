@@ -45,7 +45,7 @@ print("webauthn", webauthn.__version__, "cryptography", cryptography.__version__
 
 COPY pk95ad /opt/pk95ad/pk95ad
 
-ARG VERSION=1.11.0
+ARG VERSION=1.11.1
 ENV PYTHONPATH=/opt/pk95ad \
 	PYTHONUNBUFFERED=1 \
 	PYTHONDONTWRITEBYTECODE=1 \

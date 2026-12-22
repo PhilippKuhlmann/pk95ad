@@ -113,6 +113,7 @@ Without a provisioned domain the app reports `state: "unconfigured"`.
 {
   "state": "unconfigured",
   "error": "",
+  "existing_domain": false,
   "started_at": 0,
   "finished_at": 0,
   "log": [],
@@ -128,6 +129,10 @@ Without a provisioned domain the app reports `state: "unconfigured"`.
 - `state`: `unconfigured` | `provisioning` | `ready` | `failed`.
 - `log`: the last 200 lines of the provisioning output (`samba-tool domain provision`, …), newest last.
 - `error`: German message when `failed` (the wizard shows it and offers to try again).
+- `existing_domain` (1.11.1): `true` when a finished domain database is there but `settings.json` is missing,
+  unreadable or incomplete. `state` is then `failed`, `error` says what is missing and how to get it back
+  (restore the file from a backup and restart), and the wizard must not offer the form: `POST /api/setup`
+  answers `409` with the same text and deletes nothing.
 - `defaults`: suggestions for the wizard. `host_ips` are the global IPv4 addresses of the host network
   (Docker bridges, loopback and link-local are left out); `hostname` is the short host name of the LXC
   when it is a valid DC name, else `dc1`.
@@ -147,8 +152,10 @@ Without a provisioned domain the app reports `state: "unconfigured"`.
 ```
 
 → `202 {"state": "provisioning"}`. Runs in the background (about 30–90 s); poll `GET /api/setup`.
-`409` while `provisioning` or when already `ready`. After `failed` a new `POST` starts over (the partial
-provisioning is removed first).
+`409` while `provisioning`, when already `ready` and when `existing_domain` is `true`. After any other
+`failed` a new `POST` starts over (the partial provisioning is removed first). What counts as partial: from the
+start of a setup until it has finished, `/var/lib/samba/.pk95ad-setup-unfinished` exists; only a domain database
+with this mark is removed. A database without it is a finished domain (also one set up before 1.11.1) and stays.
 
 | field | rule |
 |---|---|

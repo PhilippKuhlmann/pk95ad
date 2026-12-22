@@ -175,7 +175,12 @@ the LXC). A new setup after a failed one removes `idmap.ldb` with everything els
 | `data` | `/var/lib/pk95ad` | `settings.json` (realm, names, IP, forwarder), `setup.log`, `dbcheck.json`, `state.json` (lockout dedupe) |
 
 `smb.conf` is written by the app on every start from `settings.json` (manual edits are overwritten; the
-file says so in its header). `/etc/krb5.conf` is copied from `private/krb5.conf` on every start.
+file says so in its header). Without a valid `settings.json` the domain cannot run: if `sam.ldb` is there all the
+same, the app reports `state: failed` with `existing_domain: true` and refuses a new setup, which would delete the
+domain. Only the rest of an unfinished setup is removed, recognised by the mark `.pk95ad-setup-unfinished` in the
+`samba` volume that a setup sets at its start and removes as its last step (in the same volume as the domain, so a
+lost `data` volume cannot fake it). A restart in the middle of a setup therefore ends in `failed`, never in
+`ready`. `/etc/krb5.conf` is copied from `private/krb5.conf` on every start.
 
 ```ini
 [global]

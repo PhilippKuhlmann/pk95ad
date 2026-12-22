@@ -20,13 +20,18 @@
                     <span class="h-2 w-2 animate-pulse rounded-full bg-cerulean-500"></span>Die Domäne wird eingerichtet (etwa 30 bis 90 Sekunden) …
                 </div>
             </template>
-            <template x-if="state === 'failed'">
+            <template x-if="setup.existing_domain">
+                {% callout title="Die Domäne ist da, ihre Einstellungen fehlen" tone="gelb" class="mt-4" data-setup-existing %}
+                    <span x-text="setup.error"></span>
+                {% endcallout %}
+            </template>
+            <template x-if="state === 'failed' && !setup.existing_domain">
                 {% callout title="Die Einrichtung ist fehlgeschlagen" tone="gelb" class="mt-4" data-setup-failed %}
                     <span x-text="setup.error || 'Ohne Fehlermeldung.'"></span> Prüfe die Angaben und starte die Einrichtung erneut, die halbe Einrichtung wird vorher entfernt.
                 {% endcallout %}
             </template>
 
-            <template x-if="state !== 'provisioning'">
+            <template x-if="state !== 'provisioning' && !setup.existing_domain">
                 <form x-data="secretFields" x-on:submit.prevent="startSetup(secrets())" class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2" novalidate>
                     <div class="flex min-w-0 flex-col">
                         {% label for="ad-realm" text="Domäne (Realm)" %}
