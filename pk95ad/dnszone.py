@@ -76,6 +76,26 @@ def _fqdn(node_name: str, zone: str) -> str:
     return zone if node_name == "@" else f"{node_name}.{zone}".lower()
 
 
+# Service records Samba registers for the DC (samba_dnsupdate, dns_update_list): _ldap/_kerberos/_kpasswd/_gc over
+# _tcp/_udp, and everything below _msdcs, _sites, DomainDnsZones and ForestDnsZones. Other names that start with an
+# underscore (_dmarc, DKIM's _domainkey, _acme-challenge, _sip._tcp, ...) belong to the admin.
+SAMBA_SERVICES = ("_ldap", "_kerberos", "_kpasswd", "_gc")
+SAMBA_SUBTREES = ("_msdcs", "_sites", "domaindnszones", "forestdnszones")
+
+
+def samba_name(fqdn: str, zone: str) -> bool:
+    """True for the names of the DC's own service records in this zone."""
+    fqdn, zone = fqdn.lower(), zone.lower()
+    if zone.startswith("_msdcs."):
+        return True
+    if fqdn == zone or not fqdn.endswith("." + zone):
+        return False
+    labels = fqdn[:-len(zone) - 1].split(".")
+    if any(label in SAMBA_SUBTREES for label in labels):
+        return True
+    return len(labels) >= 2 and labels[0] in SAMBA_SERVICES and labels[1] in ("_tcp", "_udp")
+
+
 def _rec_json(s: Session, zone: str, fqdn: str, rec, system_zone: bool) -> dict:
     types = _types()
     t = types.get(rec.wType, f"TYPE{rec.wType}")
@@ -98,7 +118,7 @@ def _rec_json(s: Session, zone: str, fqdn: str, rec, system_zone: bool) -> dict:
         value = ""
     dc_host = f"{s.settings.get('hostname', '')}.{s.realm}".lower()
     dc_ip = s.settings.get("host_ip", "")
-    system = (system_zone or t in ("SOA", "NS") or fqdn.split(".")[0].startswith("_")
+    system = (system_zone or t in ("SOA", "NS") or samba_name(fqdn, zone)
               or fqdn == dc_host
               or fqdn in (f"domaindnszones.{s.realm}", f"forestdnszones.{s.realm}")
               or (fqdn == zone and t in ("A", "AAAA") and value == dc_ip)
@@ -148,6 +168,8 @@ def _check(s: Session, zone: str, body: dict) -> dict:
     f.add("name", err)
     if not err and name != zone and not name.endswith("." + zone):
         f.add("name", f"Der Name muss in der Zone {zone} liegen.")
+    elif not err and samba_name(name, zone):
+        f.add("name", "Diesen Namen verwaltet Samba für den Domänencontroller selbst.")
     t = str(body.get("type") or "").upper()
     if t not in WRITABLE:
         f.add("type", "Erlaubt: " + ", ".join(WRITABLE) + ".")
@@ -165,9 +187,8 @@ def _check(s: Session, zone: str, body: dict) -> dict:
         except ValueError:
             f.add("value", "Bitte eine IPv4-Adresse angeben.")
     elif t == "AAAA":
-        try:
-            value = str(ipaddress.IPv6Address(str(value or "").strip()))
-        except ValueError:
+        value, err = validate.plain_ip(value, 6)
+        if err:
             f.add("value", "Bitte eine IPv6-Adresse angeben.")
     elif t in ("CNAME", "MX", "SRV", "PTR"):
         value, err = validate.host_target(value)

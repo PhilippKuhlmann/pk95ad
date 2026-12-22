@@ -1307,7 +1307,7 @@ class Demo:
         system_zone = self.zones[zone]["system"]
         fqdn, t, value = r["name"], r["type"], r["value"]
         dc = f"{d.DC_HOST}.{d.REALM}"
-        system = (system_zone or t in ("SOA", "NS") or fqdn.split(".")[0].startswith("_") or fqdn == dc
+        system = (system_zone or t in ("SOA", "NS") or dnszone.samba_name(fqdn, zone) or fqdn == dc
                   or fqdn in (f"domaindnszones.{d.REALM}", f"forestdnszones.{d.REALM}")
                   or (fqdn == zone and t in ("A", "AAAA") and value == d.DC_IP)
                   or t not in dnszone.WRITABLE + ("SOA", "NS"))

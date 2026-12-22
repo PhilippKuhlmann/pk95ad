@@ -55,7 +55,7 @@ Zum Ausprobieren ohne eigene Domäne: Mit `PK95_DEMO=1` zeigt PK95 AD die Beispi
 (dieselben Daten wie die Demo von PK95 Core), ohne Samba und ohne Volumes.
 
 ```bash
-docker run --rm -p 8389:8389 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-ad:1.11.1
+docker run --rm -p 8389:8389 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-ad:1.11.2
 ```
 
 Dann <http://localhost:8389> öffnen und mit Benutzer `demo`, Passwort `pk95-demo-2026` anmelden (die

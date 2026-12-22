@@ -6,6 +6,9 @@ import hmac
 import json
 import logging
 import re
+import socket
+import threading
+import time
 import traceback
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +20,12 @@ log = logging.getLogger("pk95ad.http")
 
 MAX_BODY = 2 * 1024 * 1024
 MIN_TOKEN = 32
+# Time limits per connection, so clients that send nothing or trickle cannot hold the server's threads.
+# They cover only receiving a request and the socket itself: a handler may run as long as it needs.
+IO_TIMEOUT = 30  # seconds: any single read or write, and an idle keep-alive connection
+REQUEST_DEADLINE = 60  # seconds: request line, headers and body of one request in full (bodies are at most 2 MiB)
+REAP_INTERVAL = 1.0
+DRAIN_LIMIT = 64 * 1024  # an unread body up to this size is read before an error answer; larger: connection closed
 
 CORE_NOTE = """<!doctype html>
 <html lang="de">
@@ -135,6 +144,19 @@ def make_handler(router: Router, token: str, core_mode: bool, ui=None):
         server_version = "pk95ad"
         sys_version = ""
         protocol_version = "HTTP/1.1"
+        timeout = IO_TIMEOUT
+
+        def handle_one_request(self):
+            # Until the request has arrived in full (see _received), the server closes the connection at the
+            # deadline; afterwards the handler and the answer are bound only by the IO timeout.
+            self.server.watch(self.connection)
+            try:
+                super().handle_one_request()
+            finally:
+                self.server.unwatch(self.connection)
+
+        def _received(self) -> None:
+            self.server.unwatch(self.connection)
 
         def log_message(self, fmt, *args):  # noqa: N802 - stdlib name
             log.debug("%s %s", self.address_string(), fmt % args)
@@ -233,6 +255,9 @@ def make_handler(router: Router, token: str, core_mode: bool, ui=None):
                     self.close_connection = True
                     return
                 raw = self.rfile.read(n) if n else b""
+                if len(raw) < n:
+                    self.close_connection = True
+                    return
                 if raw.strip():
                     try:
                         body = json.loads(raw.decode("utf-8"))
@@ -242,6 +267,7 @@ def make_handler(router: Router, token: str, core_mode: bool, ui=None):
             else:
                 self._drain()
 
+            self._received()
             req = Request(method, path, query, self.headers, body, params)
             try:
                 resp = route.handler(req)
@@ -273,8 +299,12 @@ def make_handler(router: Router, token: str, core_mode: bool, ui=None):
                     self.close_connection = True
                     return
                 body = self.rfile.read(n) if n else b""
+                if len(body) < n:
+                    self.close_connection = True
+                    return
             else:
                 self._drain()
+            self._received()
             try:
                 resp = ui.handle(UiRequest(method, path, query, self.headers, self.client_address[0], body))
             except Exception:  # noqa: BLE001 - the interface must answer
@@ -284,13 +314,15 @@ def make_handler(router: Router, token: str, core_mode: bool, ui=None):
             self._send(resp)
 
         def _drain(self) -> None:
+            """Skip a body nobody reads (error answers, GET). A large one is not waited for: the connection closes."""
             length = self.headers.get("Content-Length")
             if length and length.isdigit():
                 n = int(length)
-                if n > MAX_BODY:
+                if n > DRAIN_LIMIT:
                     self.close_connection = True
                     return
-                self.rfile.read(n)
+                if len(self.rfile.read(n)) < n:
+                    self.close_connection = True
 
         def do_GET(self):  # noqa: N802
             self._handle()
@@ -307,6 +339,49 @@ def make_handler(router: Router, token: str, core_mode: bool, ui=None):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 128
+
+    def handle_error(self, request, client_address) -> None:
+        """A client that went away or was cut off at its deadline is no error worth a traceback."""
+        import sys
+
+        if isinstance(sys.exc_info()[1], OSError):
+            log.debug("connection from %s ended: %s", client_address[0], sys.exc_info()[1])
+            return
+        super().handle_error(request, client_address)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._deadlines: dict[socket.socket, float] = {}
+        self._deadlines_lock = threading.Lock()
+        self._closed = threading.Event()
+        threading.Thread(target=self._reap, name="http-deadlines", daemon=True).start()
+
+    def watch(self, conn: socket.socket) -> None:
+        with self._deadlines_lock:
+            self._deadlines[conn] = time.monotonic() + REQUEST_DEADLINE
+
+    def unwatch(self, conn: socket.socket) -> None:
+        with self._deadlines_lock:
+            self._deadlines.pop(conn, None)
+
+    def _reap(self) -> None:
+        """Close connections whose request has not arrived in full by its deadline (slow or stalled clients)."""
+        while not self._closed.wait(REAP_INTERVAL):
+            now = time.monotonic()
+            with self._deadlines_lock:
+                late = [c for c, t in self._deadlines.items() if t <= now]
+                for c in late:
+                    del self._deadlines[c]
+            for c in late:
+                try:
+                    c.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def server_close(self) -> None:
+        self._closed.set()
+        super().server_close()
 
 
 def serve(host: str, port: int, router: Router, token: str, core_mode: bool, ui=None) -> Server:

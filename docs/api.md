@@ -19,6 +19,10 @@ see `docs/design.md`.
 - Errors: `{"error": "German message"}` with a fitting status. Validation errors are
   `422 {"error": "Bitte Eingaben prüfen.", "fields": {"<field>": "German message"}}`. Field names are
   the JSON keys of the request body, for array items `member_ids.2`, for nested objects `settings.screen_lock_minutes`.
+- Time limits (1.11.2): a request (line, headers and body) must arrive within 60 s, and no single read or write
+  may stall for more than 30 s; an idle keep-alive connection is closed after 30 s. How long a handler then runs
+  is not limited. A request that is refused before its body is read (401, 404, …) does not wait for a body over
+  64 KiB: the answer comes at once and the connection is closed.
 - `401` without valid token, `404` unknown id, `413` body over 2 MiB, `415` writing request with a body but
   without `Content-Type: application/json`. Routes without payload (unlock, backup prepare, DELETE, …) accept
   no body at all (with or without Content-Type), `{}` and `[]`.
@@ -163,7 +167,7 @@ with this mark is removed. A database without it is a finished domain (also one 
 | `netbios_domain` | 1–15 chars `A-Z0-9-`, not only digits, uppercase (normalised); default in the wizard: first label of `realm`. Must differ from `hostname`. |
 | `hostname` | name of the DC, 1–15 chars `a-z0-9-`, no leading/trailing hyphen, not only digits, lowercase (normalised). The DC is `<hostname>.<realm>`. |
 | `host_ip` | IPv4 address the DC registers in DNS and binds to; must be one of `defaults.host_ips` („Diese Adresse gehört nicht zu diesem Host.“). |
-| `dns_forwarder` | IPv4 or IPv6 address (optionally `:port` / `[v6]:port`) where Samba's DNS sends names outside the AD zones. Default `127.0.0.1` (PK95 DNS on the same LXC). |
+| `dns_forwarder` | IPv4 or IPv6 address (optionally `:port` / `[v6]:port`, IPv6 without a zone index `%…`) where Samba's DNS sends names outside the AD zones. Default `127.0.0.1` (PK95 DNS on the same LXC). |
 | `admin_password` | password of `Administrator`: 8–127 chars and at least 3 of: uppercase, lowercase, digit, other character (Samba's default complexity), must not contain `Administrator`. Not stored by PK95 AD. |
 
 Steps (each one appears in `log`): check the file system and the Unix ID range of the image (20000–59999),
@@ -345,7 +349,7 @@ To use PK95 Time as reference, put its address into `servers`.
 ### `PUT /api/time`
 
 Body `{"servers": ["de.pool.ntp.org", "ptbtime1.ptb.de"]}` → `200` like `GET` (right after the change mostly
-`status: "unknown"`). 0–5 host names or IPv4/IPv6 addresses, no port, no options, no duplicates; `[]` = no
+`status: "unknown"`). 0–5 host names or IPv4/IPv6 addresses (IPv6 without a zone index `%…`), no port, no options, no duplicates; `[]` = no
 reference (local clock only). Default `["de.pool.ntp.org"]`. Names containing `pool.ntp.org` become
 `pool <name> iburst maxsources 3`, others `server <name> iburst`. Saves, rewrites chrony.conf and restarts only
 chronyd – Samba stays up. `422` with `fields` `servers` (not a list, more than 5) or `servers.N`; `409` before setup.
@@ -486,7 +490,7 @@ for groups that are a primary group, such as `Domain Users`, including the accou
 | `GET /api/groups/{id}` | – | `200` details |
 | `POST /api/groups` | `{"name", "description", "email", "type", "scope", "ou_id", "member_ids": []}` | `201` details |
 | `PUT /api/groups/{id}` | any of `{"name", "description", "email", "type", "scope"}` | `200` details |
-| `PUT /api/groups/{id}/members` | `{"member_ids": ["…"]}` | `200` details – replaces the direct members (users, groups, computers). Accounts that have this group as primary group (`members[].primary: true`) stay members: their ids in `member_ids` are ignored (never written as direct members), leaving them out does not remove them |
+| `PUT /api/groups/{id}/members` | `{"member_ids": ["…"]}` | `200` details – replaces the direct members (users, groups, computers). Accounts that have this group as primary group (`members[].primary: true`) stay members: their ids in `member_ids` are ignored (never written as direct members), leaving them out does not remove them. The same holds for system members (`kind: "foreign"`, e.g. Authenticated Users in `Builtin\Users`, 1.11.2): sending them back is accepted, leaving them out keeps them; adding a new one is refused (`422 member_ids.N`) |
 | `DELETE /api/groups/{id}` | – | `204` |
 
 `name`: 1–64 chars, same characters as `username`; it is CN and `sAMAccountName`, unique in the domain.
@@ -548,9 +552,9 @@ Domain controllers → `403`. A name used by a user or group → `409`.
   "domain": { "realm": "ad.example.com", "netbios_domain": "EXAMPLE", "dc": { "hostname": "dc1", "ip": "192.0.2.10" } } }
 ```
 
-The blob and the password are never logged or stored. If composing fails, a newly created account is deleted again
-(`500` with a German message); after a failed reset the account keeps the new, unknown password – send the request
-again.
+The blob and the password are never logged or stored. The blob is composed first, the account is written only
+afterwards with the same password (1.11.2): if composing fails (`500` with a German message), nothing has changed –
+no new account, and on a reset the existing account keeps its password, so the computer stays joined.
 
 ## DNS of the AD zones
 
@@ -587,7 +591,10 @@ Record (same shape as PK95 DNS records):
 - `ttl` 0–604800, default 900 (Samba's default). `value`/`priority`/`weight`/`port` like PK95 DNS.
 - `dynamic: true`: registered by a client (aging timestamp set); editing makes it static.
 - `system: true`: records the DC needs (`SOA`, `NS`, the DC's own A record, `_ldap`/`_kerberos`/`_gc`/`_kpasswd`
-  SRV records, everything in `_msdcs`). Changing or deleting them answers `403`.
+  over `_tcp`/`_udp`, everything below `_msdcs`, `_sites`, `DomainDnsZones` and `ForestDnsZones`, the whole
+  `_msdcs` zone). Changing or deleting them answers `403`; new records under these names `422 name`. Other names
+  with an underscore (`_dmarc`, `<selector>._domainkey`, `_acme-challenge`, `_sip._tcp`, …) are normal records
+  (1.11.2; before, every name starting with `_` was read-only).
 - Creating zones is not part of v1 (reverse lookups are answered by PK95 DNS' private PTR handling).
 
 ## Group Policy

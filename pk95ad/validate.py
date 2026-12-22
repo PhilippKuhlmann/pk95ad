@@ -63,6 +63,20 @@ def ipv4(value):
     return str(addr), None
 
 
+def plain_ip(value, version: int = 0):
+    """An IP address without an IPv6 zone index, normalised; version 4 or 6 to require one."""
+    v = text(value)
+    try:
+        addr = ipaddress.ip_address(v)
+    except ValueError:
+        return v, "Ungültige IP-Adresse."
+    if getattr(addr, "scope_id", None) is not None:
+        return v, "IPv6-Adressen ohne Zonenangabe (%…) angeben."
+    if version and addr.version != version:
+        return v, f"Bitte eine IPv{version}-Adresse angeben."
+    return str(addr), None
+
+
 def forwarder(value):
     """IP, IP:port, [v6]:port or bare IPv6. Normalised string."""
     v = text(value)
@@ -78,6 +92,8 @@ def forwarder(value):
         addr = ipaddress.ip_address(host)
     except ValueError:
         return v, "Ungültige Adresse. Erlaubt: IP-Adresse, optional mit Port (192.168.1.1:53, [fd00::1]:53)."
+    if getattr(addr, "scope_id", None) is not None:
+        return v, "IPv6-Adressen ohne Zonenangabe (%…) angeben."
     if port is not None:
         if not port.isdigit() or not 1 <= int(port) <= 65535:
             return v, "Ungültiger Port (1–65535)."
