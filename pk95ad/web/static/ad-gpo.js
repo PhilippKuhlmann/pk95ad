@@ -734,7 +734,7 @@
         renderEditor(reopen);
         listView.hidden = true;
         editor.hidden = false;
-        document.title = 'Einstellungen von ' + g.name + ' · PK95 AD';
+        document.title = 'PK95 AD - Einstellungen von ' + g.name;
         if (push) history.pushState({ settings: id }, '', '/gpo?einstellungen=' + enc(id));
         if (!reopen) window.scrollTo(0, 0);
         return true;
@@ -747,7 +747,7 @@
         ed = null;
         editor.hidden = true;
         listView.hidden = false;
-        document.title = 'Gruppenrichtlinien · PK95 AD';
+        document.title = 'PK95 AD - Gruppenrichtlinien';
         if (push) history.pushState(null, '', '/gpo' + (target ? '?target=' + enc(target) : ''));
         await load();
         return true;
