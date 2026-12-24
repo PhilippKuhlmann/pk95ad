@@ -440,14 +440,14 @@
                 ? `<div class="pk-empty">${icon('search')}<div><b>Keine passenden Benutzer</b><p>Ändere die Suche oder setze die Filter zurück.</p></div></div>`
                 : `<div class="pk-empty">${icon('user')}<div><b>Noch keine Benutzer</b><p>Lege das erste Konto an.</p></div><button type="button" class="pk-btn" data-act="create">${icon('plus')} Benutzer anlegen</button></div>`,
             row: (u) => `<tr${u.enabled ? '' : ' class="pk-table__off"'}>
+                <td class="pk-table__switch">${isAdmin(u) ? tag('immer', 'Der Administrator lässt sich nicht deaktivieren')
+                    : `<button type="button" class="pk-switch" role="switch" aria-checked="${u.enabled ? 'true' : 'false'}" aria-label="${esc(u.username)} aktiv" data-pk-remote data-act="toggle" data-id="${esc(u.id)}"></button>`}</td>
                 <td data-value="${esc(nameOf(u))}"><button type="button" class="pk-link pk-break" data-act="edit" data-id="${esc(u.id)}">${brk(nameOf(u))}</button>
                     <small class="pk-mono pk-break">${brk(u.username)}${u.email ? ' · ' + brk(u.email) : ''}</small>
                     ${tags(u) ? `<span class="pk-actions">${tags(u)}</span>` : ''}
                     <small class="pk-alt-1280 pk-break">${brk(u.ou_path)}</small></td>
                 <td data-label="Organisationseinheit" class="pk-col-1280 pk-break">${brk(u.ou_path)}</td>
                 <td data-label="Letzte Anmeldung" class="pk-col-1440 pk-nowrap" data-value="${u.last_logon || 0}">${when(u.last_logon)}</td>
-                <td data-label="Aktiv">${isAdmin(u) ? tag('immer', 'Der Administrator lässt sich nicht deaktivieren')
-                    : `<button type="button" class="pk-switch" role="switch" aria-checked="${u.enabled ? 'true' : 'false'}" aria-label="${esc(u.username)} aktiv" data-pk-remote data-act="toggle" data-id="${esc(u.id)}"></button>`}</td>
                 <td class="pk-table__act">${u.locked ? `<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="unlock" data-id="${esc(u.id)}">Entsperren</button>` : ''}
                     ${iconButton('password', u.id, 'Kennwort für ' + u.username + ' setzen', 'Kennwort setzen', 'key')}
                     ${iconButton('edit', u.id, u.username + ' bearbeiten', 'Bearbeiten', 'pencil')}
@@ -846,6 +846,8 @@
                 ? `<div class="pk-empty">${icon('search')}<div><b>Keine passenden Computer</b><p>Ändere die Suche oder setze die Filter zurück.</p></div></div>`
                 : `<div class="pk-empty">${icon('cpu')}<div><b>Noch kein Computer ist der Domäne beigetreten</b><p>Ein Rechner tritt selbst bei: Systemsteuerung → Domäne, mit einem Domänenkonto.</p></div></div>`,
             row: (c) => `<tr${c.enabled === false ? ' class="pk-table__off"' : ''}>
+                <td class="pk-table__switch">${c.is_dc ? tag('DC', 'Domänencontroller bleiben aktiv')
+                    : `<button type="button" class="pk-switch" role="switch" aria-checked="${c.enabled ? 'true' : 'false'}" aria-label="${esc(c.name)} aktiv" data-pk-remote data-act="toggle" data-id="${esc(c.id)}"></button>`}</td>
                 <td data-value="${esc(c.name)}"><button type="button" class="pk-link pk-break" data-act="edit" data-id="${esc(c.id)}">${brk(c.name)}</button>
                     <small class="pk-mono pk-break">${brk(c.dns_hostname)}</small>
                     ${c.description ? `<small class="pk-break">${esc(c.description)}</small>` : ''}
@@ -855,8 +857,6 @@
                 <td data-label="Betriebssystem" class="pk-col-800">${esc(c.os || '–')}${c.os_version ? `<small>${esc(c.os_version)}</small>` : ''}</td>
                 <td data-label="Organisationseinheit" class="pk-col-1280 pk-break">${brk(c.ou_path)}</td>
                 <td data-label="Letzte Anmeldung" class="pk-col-1440 pk-nowrap" data-value="${c.last_logon || 0}">${when(c.last_logon)}</td>
-                <td data-label="Aktiv">${c.is_dc ? tag('DC', 'Domänencontroller bleiben aktiv')
-                    : `<button type="button" class="pk-switch" role="switch" aria-checked="${c.enabled ? 'true' : 'false'}" aria-label="${esc(c.name)} aktiv" data-pk-remote data-act="toggle" data-id="${esc(c.id)}"></button>`}</td>
                 <td class="pk-table__act">${iconButton('edit', c.id, c.name + ' bearbeiten', 'Bearbeiten', 'pencil')}
                     ${c.is_dc ? '' : iconButton('delete', c.id, c.name + ' entfernen', 'Entfernen', 'trash', true)}</td>
             </tr>`,
