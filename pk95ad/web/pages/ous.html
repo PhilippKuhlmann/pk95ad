@@ -1,122 +1,79 @@
-<!-- Organisationseinheiten (resources/views/modules/ad/ous.blade.php): the tree, create, rename, describe, move, block
-     GPO inheritance, delete (recursive for a non-empty OU) and the resulting GPO order for a container. -->
-<div x-data="ousPage" x-on:pk95-close="closed($event.detail.name)">
-    {% header title="Organisationseinheiten" sub="Ordner für Benutzer, Gruppen und Computer. Gruppenrichtlinien werden mit der Domäne oder einer OU verknüpft und gelten für alles darin." %}
-        <template x-if="loaded && !notReady && editing === null && ous.length">
-            {% button x-on:click="create(ous[0].id)" %}{% icon name="plus" class="h-4 w-4" sw="2.2" %}OU anlegen</button>
-        </template>
-    {% endheader %}
-
-    {% include file="state" %}
-
-    <template x-if="editing !== null">
-        {% modal size="lg" close="form" %}<span x-text="editing === 'new' ? 'Organisationseinheit anlegen' : (node.name || 'Organisationseinheit')"></span>{% modalbody submit="save" %}
-            <p x-show="isProtected" class="mt-1 max-w-3xl text-sm text-gray-500 dark:text-gray-400" x-text="(TYPES[node.type] || 'Eingebaut') + ': Name und Ort bleiben, nur die Beschreibung lässt sich ändern.'"></p>
-            <div class="mt-4 grid grid-cols-1 gap-4">
-                <div class="flex min-w-0 flex-col">
-                    {% label for="o-name" text="Name" required %}
-                    {% text id="o-name" model="form.name" field="form.name" maxlength="64" :disabled="isProtected" class="mt-1 w-full" %}
-                    {% help text="Bis 64 Zeichen, ohne , + &quot; \ &lt; &gt; ; = / #." %}
-                    {% error field="form.name" %}
-                </div>
-                <template x-if="!isProtected">
-                    <div class="flex min-w-0 flex-col">
-                        {% label text="Liegt in" %}
-                        {% combobox model="form.parent_id" label="Liegt in" options="parentOptions" search class="mt-1" %}
-                        {% error field="form.parent_id" %}
-                    </div>
-                </template>
-                <div class="flex min-w-0 flex-col">
-                    {% label for="o-desc" text="Beschreibung" %}
-                    {% text id="o-desc" model="form.description" field="form.description" maxlength="1024" class="mt-1 w-full" %}
-                    {% error field="form.description" %}
-                </div>
-                <template x-if="editing !== 'new' && node.type === 'ou'">
-                    <div>{% checkbox model="form.block_inheritance" label="Vererbung blockieren" help="Gruppenrichtlinien der übergeordneten OUs und der Domäne gelten hier nicht, außer sie sind erzwungen." %}</div>
-                </template>
-            </div>
-        {% modalfoot %}
-        {% endmodal form :save="editing === 'new' ? 'Anlegen' : 'Speichern'" %}
-    </template>
-
-    <template x-if="deleting !== null">
-        {% modal size="md" close="delete" %}Organisationseinheit löschen?{% modalbody submit="remove" %}
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-300" x-text="(byId(deleting).path || byId(deleting).name) + ' wird gelöscht. Verknüpfungen von Gruppenrichtlinien mit dieser OU fallen weg.'"></p>
-            {% checkbox model="recursive" label="Mit allem darin löschen" help="Auch Benutzer, Gruppen, Computer und Unter-OUs darin. Das lässt sich nicht rückgängig machen." %}
-            {% error field="recursive" %}
-        {% modalfoot %}
-        {% endmodal form save="Löschen" %}
-    </template>
-
-    <template x-if="inheritanceFor !== null">
-        {% modal size="lg" close="inheritance" %}<span x-text="inheritanceTitle"></span>{% modalbody %}
-            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Was für Benutzer und Computer hier gilt, in dieser Reihenfolge: Nummer 1 setzt sich bei widersprüchlichen Einstellungen durch.</p>
-            <template x-if="inheritance && inheritance.block_inheritance">
-                {% callout title="Vererbung blockiert" class="mt-3" %}Von oben gelten nur erzwungene Gruppenrichtlinien.{% endcallout %}
-            </template>
-            <p x-show="!((inheritance || {}).items || []).length" class="mt-4 text-sm text-gray-500 dark:text-gray-400" data-inheritance-empty>Hier gilt keine Gruppenrichtlinie.</p>
-            <template x-if="((inheritance || {}).items || []).length">
-                <ol class="mt-4 divide-y divide-gray-100 rounded-lg border border-gray-200 text-sm dark:divide-gray-700 dark:border-gray-700" data-inheritance>
-                    <template x-for="item in inheritance.items" :key="item.precedence">
-                        <li class="flex items-start gap-3 px-4 py-2">
-                            <span class="w-6 shrink-0 text-right tabular-nums text-gray-500 dark:text-gray-400" x-text="item.precedence"></span>
-                            <span class="min-w-0 flex-1">
-                                <span class="font-DINPro-bold text-gray-900 dark:text-gray-100" x-text="item.name"></span>
-                                <span x-show="item.enforced" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium ml-1 bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100">Erzwungen</span>
-                                <span class="block text-xs text-gray-500 dark:text-gray-400" x-text="'verknüpft mit ' + item.from_name"></span>
-                            </span>
-                        </li>
-                    </template>
-                </ol>
-            </template>
-        {% modalfoot %}
-        {% endmodal %}
-    </template>
-
-    <template x-if="ous.length">
-        <div class="rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800 relative m-3 overflow-x-auto">
-            <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100" data-ous>
-                <thead class="border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:text-gray-400">
-                    <tr><th class="px-4 py-3">Name</th><th class="hidden px-4 py-3 md:table-cell">Beschreibung</th><th class="px-4 py-3"><span class="sr-only">Aktionen</span></th></tr>
+<!-- Organisationseinheiten: the tree as a table, create/edit, delete (also with everything in it) and the policies
+     that apply. The rows and the dialogs' values come from static/ad.js (ousPage). -->
+<div class="pk-stack" data-page="ous">
+    <div class="pk-pagehead">
+        <div><h1>Organisationseinheiten</h1><p>Ordner für Benutzer, Gruppen und Computer. Gruppenrichtlinien werden mit der Domäne oder einer OU verknüpft und gelten für alles darin.</p></div>
+        <div class="pk-actions"><button type="button" class="pk-btn" data-act="create" hidden>{{icon:plus}} OU anlegen</button></div>
+    </div>
+    <div data-state></div>
+    <section class="pk-panel pk-panel--flush" data-list hidden>
+        <div class="pk-panel__head">
+            <h2 class="pk-panel__title">Baum der Domäne</h2>
+            <label class="pk-search">{{icon:search}}<span class="pk-sr">Organisationseinheiten suchen</span><input class="pk-input" type="search" placeholder="Name enthält" data-pk-filter="#ous"></label>
+        </div>
+        <div class="pk-reload" data-rows>
+            <div class="pk-pad pk-stack" aria-hidden="true"><span class="pk-skeleton"></span><span class="pk-skeleton"></span><span class="pk-skeleton"></span></div>
+        </div>
+        <div class="pk-tablewrap" data-table hidden>
+            <table class="pk-table pk-table--stack" id="ous" data-ous>
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th class="pk-col-1280">Beschreibung</th>
+                        <th><span class="pk-sr">Aktionen</span></th>
+                    </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                    <template x-for="o in ous" :key="o.id">
-                        <tr>
-                            <td class="min-w-56 px-4 py-2.5 align-top">
-                                <span class="flex items-start gap-2" :style="`padding-left: ${Math.min(o.depth, 8) * 1.25}rem`">
-                                    <template x-if="o.type === 'domain'">{% icon name="globe" class="mt-0.5 h-4 w-4 shrink-0 text-gray-400" %}</template>
-                                    <template x-if="o.type === 'ou'">{% icon name="box" class="mt-0.5 h-4 w-4 shrink-0 text-gray-400" %}</template>
-                                    <template x-if="o.type !== 'domain' && o.type !== 'ou'">{% icon name="list" class="mt-0.5 h-4 w-4 shrink-0 text-gray-400" %}</template>
-                                    <span class="min-w-0">
-                                        <span x-show="o.type === 'builtin'" class="text-gray-700 dark:text-gray-300" x-text="o.name"></span>
-                                        <button x-show="o.type !== 'builtin'" type="button" x-on:click="edit(o.id)" class="text-left font-DINPro-bold text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="o.name"></button>
-                                        <span x-show="TYPES[o.type]" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium ml-1 bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200" x-text="TYPES[o.type]"></span>
-                                        <span x-show="o.block_inheritance" class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium ml-1 bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100">Vererbung blockiert</span>
-                                        <span x-show="o.description" class="block text-xs text-gray-500 md:hidden dark:text-gray-400" x-text="o.description"></span>
-                                    </span>
-                                </span>
-                            </td>
-                            <td class="hidden px-4 py-2.5 align-top text-gray-600 md:table-cell dark:text-gray-300" x-text="o.description"></td>
-                            <td class="px-4 py-2.5 align-top">
-                                <div class="flex justify-end gap-1">
-                                    <template x-if="o.type === 'domain' || o.type === 'ou'">
-                                        {% iconbtn title="OU darin anlegen" x-on:click="create(o.id)" %}{% icon name="plus" class="h-4 w-4" %}</button>
-                                    </template>
-                                    <template x-if="o.type !== 'builtin'">
-                                        {% iconbtn title="Geltende Gruppenrichtlinien" x-on:click="showInheritance(o.id)" %}{% icon name="shield" class="h-4 w-4" %}</button>
-                                    </template>
-                                    <template x-if="o.type !== 'builtin'">
-                                        {% iconbtn title="Bearbeiten" x-on:click="edit(o.id)" %}{% icon name="pencil" class="h-4 w-4" %}</button>
-                                    </template>
-                                    <template x-if="!o.protected">
-                                        {% iconbtn :title="o.name + ' löschen'" tone="rot" x-on:click="confirmDelete(o.id)" %}{% icon name="trash" class="h-4 w-4" %}</button>
-                                    </template>
-                                </div>
-                            </td>
-                        </tr>
-                    </template>
-                </tbody>
+                <tbody></tbody>
             </table>
         </div>
-    </template>
+    </section>
+
+    <dialog class="pk-dialog pk-dialog--wide" id="ou-dialog" aria-labelledby="ou-dialog-title" data-ou-dialog>
+        <div class="pk-dialog__head">
+            <h2 class="pk-dialog__title" id="ou-dialog-title">Organisationseinheit anlegen</h2>
+            <button type="button" class="pk-iconbtn" data-pk-close aria-label="Schließen">{{icon:x}}</button>
+        </div>
+        <form data-ou-form>
+            <div class="pk-dialog__body pk-stack">
+                <p class="pk-muted" data-protected-note hidden></p>
+                <div class="pk-form">
+                    <div class="pk-field"><label class="pk-label pk-label--required" for="o-name">Name</label><input class="pk-input" id="o-name" name="name" maxlength="64" required><span class="pk-help">Bis 64 Zeichen, ohne , + " \ &lt; &gt; ; = / #.</span></div>
+                    <div class="pk-field" data-parent-field><label class="pk-label" for="o-parent">Liegt in</label><select class="pk-input" id="o-parent" name="parent_id" data-parent-select></select></div>
+                    <div class="pk-field pk-form__wide"><label class="pk-label" for="o-desc">Beschreibung</label><input class="pk-input" id="o-desc" name="description" maxlength="1024"></div>
+                    <label class="pk-check pk-form__wide" data-block-field><input type="checkbox" name="block_inheritance"><span>Vererbung blockieren<small>Gruppenrichtlinien der übergeordneten OUs und der Domäne gelten hier nicht, außer sie sind erzwungen.</small></span></label>
+                </div>
+            </div>
+            <div class="pk-dialog__foot">
+                <button type="button" class="pk-btn pk-btn--plain" data-pk-close>Abbrechen</button>
+                <button type="submit" class="pk-btn" data-submit>Anlegen</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog class="pk-dialog" id="ou-delete" aria-labelledby="ou-delete-title" data-ou-delete>
+        <form data-ou-delete-form>
+            <div class="pk-dialog__ask">
+                <span>{{icon:warn}}</span>
+                <div class="pk-stack">
+                    <h2 id="ou-delete-title">Organisationseinheit löschen?</h2>
+                    <p data-delete-text></p>
+                    <label class="pk-check"><input type="checkbox" name="recursive"><span>Mit allem darin löschen<small>Auch Benutzer, Gruppen, Computer und Unter-OUs darin. Das lässt sich nicht rückgängig machen.</small></span></label>
+                    <p class="pk-error" role="alert" data-delete-error hidden></p>
+                </div>
+            </div>
+            <div class="pk-dialog__foot">
+                <button type="button" class="pk-btn pk-btn--plain" data-pk-close data-cancel>Abbrechen</button>
+                <button type="submit" class="pk-btn pk-btn--red">Löschen</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog class="pk-dialog pk-dialog--wide" id="ou-inheritance" aria-labelledby="ou-inheritance-title" data-ou-inheritance>
+        <div class="pk-dialog__head">
+            <h2 class="pk-dialog__title" id="ou-inheritance-title">Gruppenrichtlinien</h2>
+            <button type="button" class="pk-iconbtn" data-pk-close aria-label="Schließen">{{icon:x}}</button>
+        </div>
+        <div class="pk-dialog__body pk-stack" data-inheritance-body></div>
+        <div class="pk-dialog__foot"><button type="button" class="pk-btn pk-btn--plain" data-pk-close>Schließen</button></div>
+    </dialog>
 </div>

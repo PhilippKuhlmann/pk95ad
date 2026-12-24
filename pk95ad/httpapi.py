@@ -203,6 +203,9 @@ def make_handler(router: Router, token: str, core_mode: bool, ui=None):
             route, params, allowed = router.match(method, path)
             if route is None:
                 self._drain()
+                if ui is not None and self._wants_page(method, path):
+                    self._send(ui.error_page(404))
+                    return
                 if allowed:
                     self.send_response(405)
                     body = json.dumps({"error": "Methode nicht erlaubt."}, ensure_ascii=False).encode()
@@ -309,9 +312,17 @@ def make_handler(router: Router, token: str, core_mode: bool, ui=None):
                 resp = ui.handle(UiRequest(method, path, query, self.headers, self.client_address[0], body))
             except Exception:  # noqa: BLE001 - the interface must answer
                 log.error("internal error on %s %s\n%s", method, path, traceback.format_exc())
-                self._error(500, "Interner Fehler. Details stehen im Log von PK95 AD.")
+                if self._wants_page(method, path):
+                    self._send(ui.error_page(500))
+                else:
+                    self._error(500, "Interner Fehler. Details stehen im Log von PK95 AD.")
                 return
             self._send(resp)
+
+        def _wants_page(self, method: str, path: str) -> bool:
+            """A browser opening a page of the interface: it gets an error page; /api and /core keep JSON."""
+            return (method in ("GET", "HEAD", "POST") and not path.startswith(("/api/", "/core/"))
+                    and path not in ("/api", "/core") and "text/html" in (self.headers.get("Accept") or ""))
 
         def _drain(self) -> None:
             """Skip a body nobody reads (error answers, GET). A large one is not waited for: the connection closes."""

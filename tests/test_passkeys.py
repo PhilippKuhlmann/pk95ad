@@ -210,10 +210,10 @@ class PasskeysOffTest(unittest.TestCase):
                     resp, data = client.call(method, path, {} if method == "POST" else None, headers)
                     self.assertEqual(resp.status, 404)
                     self.assertEqual(data, {"error": reason})
-        # the page itself is there and says why (the kit's script shows the 404 reason)
+        # the page itself is there and says why (static/ad.js shows the 404 reason)
         resp, page = client.call("GET", "/account", headers={"Cookie": sid})
         self.assertEqual(resp.status, 200)
-        self.assertIn(b'x-data="pk95Passkeys"', page)
+        self.assertIn(b'data-passkeys', page)
         self.assertEqual(os.listdir(tmp.name), [])  # nothing stored
 
     def test_without_url(self):
@@ -665,7 +665,7 @@ class PasskeyHttpTest(unittest.TestCase):
         self.assertEqual(resp.status, 200)
         page = page.decode()
         self.assertIn("<title>Passkeys · PK95 AD</title>", page)
-        self.assertIn('x-data="pk95Passkeys"', page)
+        self.assertIn('data-page="account"', page)
         self.assertIn('href="/account"', page)
         self.assertIn(f'<meta name="csrf-token" content="{csrf}">', page)
         self.assertNotRegex(page, r"__[A-Z_]+__|\{%|aria-current")

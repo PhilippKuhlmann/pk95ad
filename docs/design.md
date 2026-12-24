@@ -232,17 +232,27 @@ Windows clients ignore the change.
 
 ## Web interface (standalone, optional)
 
-Under PK95 Core, Core shows the AD pages. Without Core the app can serve the same pages itself, in Core's design (the
-ui-kit of PK95 Core, `ui-kit/dist` of v1.42.1 copied to `pk95ad/web/ui`, of `plans/` only AD's two drawings for the
-login page, served under `/ui/`). It is **off unless configured**: only `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH`
+Under PK95 Core, Core shows the AD pages. Without Core the app can serve the same pages itself, in PK95 Design (the
+package `ui/` of PK95 Design at commit 062050f copied unchanged to `pk95ad/web/ui`, of `logos/` and `plans/` only AD's
+own files, served under `/ui/`; every link carries `?v=<version>`, so an update never shows old styles). It is **off unless configured**: only `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH`
 (bcrypt, `python3-bcrypt` in the image) switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them
 `httpapi` never calls into `ui.py`: `/` and every route answer as before, in Core mode too.
 
-- **Pages** (`pk95ad/web/pages/<page>.html`): the content of Core's AD pages (titles, texts, columns, order), with
-  the kit's `layout.html` around them. The placeholders of the kit are filled in Python (`ui.fill`, one pass, values
-  HTML-escaped); `{% name … %}` macros in the page templates expand to the markup of Core's Blade components once at
-  start. The pages render in the browser (Alpine, `web/static/app.js`) and call the JSON API with `pk95.api()`: no
-  second data layer, the bearer token never goes to the browser.
+- **Pages** (`pk95ad/web/pages/<page>.html`): static HTML in the blocks of PK95 Design with the texts, columns and
+  dialogs of Core's AD pages, inside `web/templates/layout.html`. `{{icon:name}}` becomes a symbol of `ui/icons.svg`
+  at start (an unknown name stops the start), the placeholders are filled in Python (`ui.fill`, one pass, values
+  HTML-escaped). Plain JS fills the pages from the JSON API (`web/static/ad.js`; the policy page also
+  `web/static/ad-gpo.js`) on top of `ui/pk95-ui.js`, which brings dialogs, confirm, toast, sorting, dropdowns and the
+  connection notice: no second data layer, the bearer token never goes to the browser. The few styles of the app are
+  `web/static/ad.css` (colours only through `var(--pk-…)`). The settings of a policy are their own view on the page
+  (`/gpo?einstellungen=<id>`), wide enough for the preferences tables; one row of a list is edited in a dialog and
+  saved with the page.
+- **Unsaved input** is never replaced: the domain page refreshes every 30 s only while no dialog is open, no form has
+  changes and no field has the focus. A lost connection shows the design's notice; an expired session leaves the page
+  and its input in place with a note to sign in again in a new tab.
+- **Error pages** (`web/templates/error.html`): a browser gets German pages for 403 (a form in the demo), 404, 419
+  (an old logout form), 429 (too many failed logins, the button counts down) and 500; `/api` and `/core` keep
+  answering JSON.
 - **Login** `POST /login` (`username`, `password`, `remember`, `csrf_token`), `POST /logout`. The login form carries a token
   that must match the cookie `pk95ad_login` (double submit, `Path=/login`). User and password are compared in constant
   time (SHA-256 digests with `hmac.compare_digest`, or `bcrypt.checkpw`). After 5 failed logins from one address
@@ -293,11 +303,12 @@ login page, served under `/ui/`). It is **off unless configured**: only `PK95_UI
   - `authenticator` in the list is the AAGUID's name from `pk95ad/aaguids.py` (the map PK95 Core uses, from
     laravel/passkeys) or `""`.
   - Body of these JSON requests at most 64 KiB, `Content-Type: application/json` (`415` otherwise).
-- **Secrets** never go to the browser: password fields are not bound to the page state (`data-secret`, read once
-  when the form is sent, then cleared), never pre-filled, never echoed (the login form echoes only the user name).
+- **Secrets** never go to the browser: password fields are read once when the form is sent and cleared right
+  after, also when the server refuses; they are never pre-filled and never echoed (the login form echoes only the user
+  name).
   The offline domain join (`POST /api/computers/odj`) is not offered and refuses the session.
 - Every answer keeps `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; HTML pages add a
-  Content-Security-Policy (no inline scripts; `'unsafe-eval'` for Alpine), `X-Frame-Options: DENY` and
+  Content-Security-Policy (`script-src 'self'`: no inline scripts, no eval), `X-Frame-Options: DENY` and
   `Referrer-Policy: same-origin`. Static files are read once at start into a table: a request path only matches an
   entry of it, never the file system.
 - Left out compared with Core, because they need other apps through Core: the conditional forwarding in PK95 DNS
@@ -359,9 +370,9 @@ locked too, because its state and last result are shown to every visitor (and `f
 still runs inside the demo. `POST /core/backup/prepare` is only for Core, which never runs the demo.
 
 Every `GET` works on the sample data: lists, search, filters, paging, the details behind each dialog and the GPO
-editor. Forms can be filled in; saving shows the 403 as a toast (`send()` in `app.js`). Two `GET` paths of the
+editor. Forms can be filled in; saving shows the 403 as a toast (`fail()` in `ad.js`), the dialog stays open. Two `GET` paths of the
 interface are special: `/account/passkeys` is always `[]`, `/login/passkey/options` and
-`/account/passkeys/options` are locked; the kit's passkey page shows the reason below the form (kit v1.40.1).
+`/account/passkeys/options` are locked; the passkey page shows the reason below the form.
 
 The write handlers of `demo.py` are not reachable in the demo. The tests of the interface use them as a backend
 without Samba (`router.writes = None`).
