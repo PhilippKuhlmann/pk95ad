@@ -173,6 +173,8 @@ class DemoTest(unittest.TestCase):
         self.assertIn('name="username" value="demo"', html)
         self.assertIn("<dd>pk95-demo-2026</dd>", html)
         self.assertIn('value="pk95-demo-2026"', html)
+        self.assertIn('autofocus>Anmelden</button>', html)
+        self.assertEqual(html.count("autofocus"), 1)
         self.assertNotIn("PK95:DEMO", html)
         # the passkey button stays hidden: its options answer 403 (test_passkeys_are_locked)
 

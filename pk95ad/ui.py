@@ -682,8 +682,10 @@ class Ui:
         else:
             text = _region(text, "PK95:ERROR", "/PK95:ERROR", "")
         user, password = DEMO_LOGIN if self.demo else ("", "")
+        # in the demo the fields are filled in: the focus is on the button, so a phone does not open its keyboard
+        name_focus, button_focus = ("", " autofocus") if self.demo else (" autofocus", "")
         body = fill(text, {"__CSRF__": token, "__USERNAME__": esc(username or user), "__PASSWORD__": esc(password),
-                           "__ERROR__": esc(error)})
+                           "__ERROR__": esc(error), "__NAME_FOCUS__": name_focus, "__BUTTON_FOCUS__": button_focus})
         headers = list(PAGE_HEADERS) + [self._cookie(LOGIN_COOKIE, token, "/login", 900, self._secure(req))]
         return Response(status, body, HTML, headers=headers)
 
