@@ -4,17 +4,20 @@ The API behind the pages is the fake domain of the demo mode (pk95ad/demo.py, no
 
 import http.client
 import json
+import os
 import re
 import tempfile
 import threading
 import unittest
 import urllib.parse
+from unittest import mock
 
 from pk95ad import config, demo, demodata, httpapi, routes, ui
 from pk95ad.app import App
 
 PASSWORD = "Test-Kennwort-1"
 TOKEN = "t" * 48
+HEX = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3}(?:[0-9a-fA-F]{2})?)?\b")
 
 
 _DEMO_DIR = tempfile.TemporaryDirectory(prefix="pk95ad-test-")
@@ -145,8 +148,8 @@ class UiTest(unittest.TestCase):
         self.assertRegex(cookie, r"^pk95ad_login=[\w-]{20,}; Path=/login; HttpOnly; SameSite=Strict; Max-Age=900$")
         html = data.decode()
         self.assertIn("PK95 AD", html)
-        self.assertIn('href="/ui/pk95.css"', html)
-        self.assertNotIn("bg-red-50", html)  # no error block before a failed login
+        self.assertIn('href="/ui/components.css?v=1.5.1"', html)
+        self.assertNotIn("data-login-error", html)  # no error block before a failed login
         # the passkey is offered only below the form, not as a suggestion in the user name field (ui-kit v1.38.3)
         username = re.search(r'<input[^>]*id="username"[^>]*>', html).group(0)
         self.assertIn('autocomplete="username"', username)
@@ -207,13 +210,18 @@ class UiTest(unittest.TestCase):
         self.assertIn(f'<meta name="csrf-token" content="{csrf}">', html)
         self.assertIn(f'<input type="hidden" name="csrf_token" value="{csrf}">', html)  # logout form
         self.assertRegex(html, r'<a href="/users" aria-current="page"')
-        self.assertIn('x-data="usersPage"', html)
+        self.assertIn('data-page="users"', html)
         self.assertIn("Benutzer anlegen", html)
-        self.assertIn('<script src="/static/app.js" defer></script>', html)
+        self.assertIn('<script src="/static/ad.js?v=1.5.1" defer></script>', html)
+        self.assertNotIn("ad-gpo.js", html)  # only on the page of the policies
         self.assertNotRegex(html, r"__[A-Z_]+__|\{%")
         for page in ("domain", "groups", "computers", "ous", "gpo", "dns", "scripts"):
             with self.subTest(page=page):
-                self.assertEqual(self.client.call("GET", "/" + page, headers={"Cookie": sid})[0].status, 200)
+                resp, data = self.client.call("GET", "/" + page, headers={"Cookie": sid})
+                self.assertEqual(resp.status, 200)
+                self.assertIn(f'data-page="{page}"', data.decode())
+        self.assertIn('<script src="/static/ad-gpo.js?v=1.5.1" defer></script>',
+                      self.client.call("GET", "/gpo", headers={"Cookie": sid})[1].decode())
 
     def test_api_with_session(self):
         sid, csrf = self.client.session()
@@ -262,8 +270,9 @@ class UiTest(unittest.TestCase):
 
     def test_logout(self):
         sid, csrf = self.client.session()
-        resp, _ = self.client.form("/logout", {}, sid)
-        self.assertEqual(resp.status, 403)
+        resp, data = self.client.form("/logout", {}, sid)
+        self.assertEqual(resp.status, 419)  # the expired form: an error page of the interface
+        self.assertIn('data-error-page="419"', data.decode())
         resp, _ = self.client.form("/logout", {"csrf_token": csrf}, sid)
         self.assertEqual(resp.status, 303)
         self.assertEqual(resp.getheader("Location"), "/login")
@@ -274,7 +283,7 @@ class UiTest(unittest.TestCase):
     def test_login_drawing(self):
         """The app's animated drawing next to the login card (ui-kit v1.42.1), light and dark, without a login."""
         _, page = self.client.call("GET", "/login")
-        sources = re.findall(r'<img src="(/ui/plans/[^"]+)"', page.decode())
+        sources = re.findall(r'<img class="pk-sheetpage__plan[^"]*" src="(/ui/plans/[^"?]+)', page.decode())
         self.assertEqual(sources, ["/ui/plans/ad.svg", "/ui/plans/ad-dark.svg"])
         for path in sources:
             with self.subTest(path=path):
@@ -285,22 +294,171 @@ class UiTest(unittest.TestCase):
         self.assertEqual(self.client.call("GET", "/ui/plans/dns.svg")[0].status, 404)  # only our own
 
     def test_static_files(self):
-        resp, data = self.client.call("GET", "/ui/pk95.css")
+        resp, data = self.client.call("GET", "/ui/components.css")
         self.assertEqual(resp.status, 200)
         self.assertEqual(resp.getheader("Content-Type"), "text/css; charset=utf-8")
         self.assertEqual(resp.getheader("Cache-Control"), "no-store")
         self.assertEqual(resp.getheader("X-Content-Type-Options"), "nosniff")
         self.assertGreater(len(data), 1000)
-        for path, ctype in (("/ui/pk95.js", "text/javascript; charset=utf-8"), ("/ui/logos/ad.svg", "image/svg+xml"),
-                            ("/ui/fonts/SpaceGrotesk-Regular.woff2", "font/woff2"),
-                            ("/static/app.js", "text/javascript; charset=utf-8")):
+        for path, ctype in (("/ui/pk95-ui.js", "text/javascript; charset=utf-8"), ("/ui/logos/ad.svg", "image/svg+xml"),
+                            ("/ui/fonts/SpaceGrotesk-Regular.woff2", "font/woff2"), ("/ui/icons.svg", "image/svg+xml"),
+                            ("/static/ad.js", "text/javascript; charset=utf-8"), ("/static/ad.css", "text/css; charset=utf-8"),
+                            ("/static/ad-gpo.js?v=1.5.1", "text/javascript; charset=utf-8")):
             with self.subTest(path=path):
                 resp, _ = self.client.call("GET", path)
                 self.assertEqual((resp.status, resp.getheader("Content-Type")), (200, ctype))
         for path in ("/ui/nothing.css", "/ui/../ui.py", "/ui/%2e%2e/ui.py", "/ui/", "/static/../__init__.py"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.call("GET", path)[0].status, 404)
-        self.assertEqual(self.client.call("POST", "/ui/pk95.css", b"")[0].status, 405)
+        self.assertEqual(self.client.call("POST", "/ui/components.css", b"")[0].status, 405)
+        self.assertEqual(self.client.call("GET", "/ui/logos/dns.svg")[0].status, 404)  # only AD's logo and plan
+
+
+class DesignOnlyTest(unittest.TestCase):
+    """Every page, the login and the error pages use PK95 Design alone: nothing of the old kit (pk95.css, pk95.js,
+    icons.json, Tailwind classes, Alpine) and no colour as a hex value."""
+
+    def test_design_only(self):
+        web_dir = ui.WEB
+        for old in ("ui/pk95.css", "ui/pk95.js", "ui/icons.json", "static/app.js"):
+            self.assertFalse(os.path.exists(os.path.join(web_dir, old)), f"{old} of the old kit is still there")
+        for want in ("ui/pk95-ui.js", "ui/components.css", "ui/tokens.css", "ui/fonts.css", "ui/icons.svg", "ui/theme.js"):
+            self.assertTrue(os.path.exists(os.path.join(web_dir, want)), f"{want} of PK95 Design is missing")
+        self.assertEqual(sorted(os.listdir(os.path.join(web_dir, "ui", "logos"))), ["ad.svg"])
+        self.assertEqual(sorted(os.listdir(os.path.join(web_dir, "ui", "plans"))), ["ad-dark.svg", "ad.svg"])
+
+        for demo_mode in (False, True):
+            web = (ui.demo_ui({}, "1.5.1", tempfile.mkdtemp(dir=_DEMO_DIR.name), "demo", PASSWORD, demo.ALLOWED_WRITES) if demo_mode
+                   else ui.from_env({"PK95_UI_PASSWORD": PASSWORD}, "1.5.1"))
+            server = start(demo_router(), TOKEN, False, web)
+            client = Client(server.server_address[1])
+            try:
+                pages = {"/login": client.call("GET", "/login")[1].decode()}
+                token, cookie = client.login_form()
+                resp, _ = client.form("/login", {"username": "demo" if demo_mode else "admin", "password": PASSWORD,
+                                                 "csrf_token": token}, cookie)
+                sid = [v for k, v in resp.getheaders() if k == "Set-Cookie" and v.startswith(ui.SESSION_COOKIE)][0].split(";")[0]
+                for key, _label, _icon, _title in ui.PAGES + [("account", "", "", "")]:
+                    resp, data = client.call("GET", "/" + key, headers={"Cookie": sid})
+                    self.assertEqual(resp.status, 200, key)
+                    pages["/" + key] = data.decode()
+                pages["404"] = client.call("GET", "/gibt-es-nicht", headers={"Accept": "text/html"})[1].decode()
+            finally:
+                server.shutdown()
+                server.server_close()
+            classes = re.compile(r'class="([^"]*)"')
+            alpine = re.compile(r"\s(x-[a-z]+|:[a-z-]+|@[a-z]+)=|Alpine|\{%")
+            for path, page in pages.items():
+                with self.subTest(page=path, demo=demo_mode):
+                    for m in classes.findall(page):
+                        for cl in m.split():
+                            # pk-: the design's blocks; ad-: static/ad.css; red: a red entry of pk-menu
+                            self.assertTrue(cl.startswith(("pk-", "ad-")) or cl in ("pk", "red"), f"class {cl!r} is not from PK95 Design")
+                    self.assertIsNone(alpine.search(page))
+                    self.assertIsNone(HEX.search(page), "a colour as hex value")
+                    self.assertNotIn("style=", page)  # strict CSP: no style attributes
+                    for old in ("pk95.css", "pk95.js", "icons.json"):
+                        self.assertNotIn(old, page)
+                    self.assertNotRegex(page, r"__[A-Z_]+__")
+                    self.assertEqual("data-demo-banner" in page or "data-demo-login" in page, demo_mode and path != "404")
+        for name in ("ad.css", "ad.js", "ad-gpo.js"):
+            with open(os.path.join(web_dir, "static", name), encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertIsNone(HEX.search(text), f"{name}: a colour as hex value")
+            self.assertNotIn("Alpine", text)
+            self.assertNotIn("x-data", text)
+            self.assertNotIn("style=", text)
+
+    def test_csp_needs_no_eval(self):
+        self.assertIn("script-src 'self';", ui.CSP)
+        self.assertNotIn("unsafe-eval", ui.CSP)
+
+    def test_unknown_icon_stops_the_start(self):
+        templates = ui.Templates(ui.WEB, "1.5.1")
+        self.assertIn('href="/ui/icons.svg?v=1.5.1#key"', templates.icon("key"))
+        with self.assertRaises(ui.UiConfigError):
+            templates.icon("gibt-es-nicht")
+
+
+class ErrorPagesTest(unittest.TestCase):
+    """The interface answers errors with German pages in PK95 Design; /api keeps answering JSON."""
+
+    def page(self, resp, data, status, text):
+        html = data.decode()
+        self.assertEqual(resp.status, status)
+        self.assertEqual(resp.getheader("Content-Type"), "text/html; charset=utf-8")
+        self.assertIn(f'data-error-page="{status}"', html)
+        self.assertIn(text, html)
+        self.assertIn("/ui/components.css", html)
+        return html
+
+    def test_404_and_api_json(self):
+        web = ui.from_env({"PK95_UI_PASSWORD": PASSWORD}, "1.5.1")
+        server = start(demo_router(), TOKEN, False, web)
+        client = Client(server.server_address[1])
+        try:
+            resp, data = client.call("GET", "/gibt-es-nicht", headers={"Accept": "text/html"})
+            self.page(resp, data, 404, "Diese Seite gibt es nicht")
+            resp, data = client.call("GET", "/gibt-es-nicht")  # a script: JSON as before
+            self.assertEqual((resp.status, json.loads(data)), (404, {"error": "Nicht gefunden."}))
+            resp, data = client.call("GET", "/api/gibt-es-nicht", headers={"Accept": "text/html"})
+            self.assertEqual(resp.getheader("Content-Type"), "application/json; charset=utf-8")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_419_logout_with_an_old_form(self):
+        web = ui.from_env({"PK95_UI_PASSWORD": PASSWORD}, "1.5.1")
+        server = start(demo_router(), TOKEN, False, web)
+        client = Client(server.server_address[1])
+        try:
+            sid, _csrf = client.session()
+            resp, data = client.form("/logout", {"csrf_token": "alt"}, sid)
+            self.page(resp, data, 419, "Formular abgelaufen")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_429_after_failed_logins(self):
+        web = ui.from_env({"PK95_UI_PASSWORD": PASSWORD}, "1.5.1")
+        server = start(demo_router(), "", False, web)
+        client = Client(server.server_address[1])
+        try:
+            for _ in range(ui.LOGIN_FAILURES):
+                client.login("falsch")
+            resp, data = client.login()
+            html = self.page(resp, data, 429, "Zu viele Fehlversuche")
+            self.assertRegex(html, r'href="/login" data-pk-wait="\d+"')  # the button counts down the lock
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_403_form_in_the_demo(self):
+        web = ui.demo_ui({}, "1.5.1", tempfile.mkdtemp(dir=_DEMO_DIR.name), "demo", PASSWORD)
+        server = start(demo_router(), "", False, web)
+        client = Client(server.server_address[1])
+        try:
+            resp, data = client.call("POST", "/users", b"", {"Accept": "text/html", "Content-Type": "application/x-www-form-urlencoded"})
+            self.page(resp, data, 403, "In der Demo nicht möglich.")
+            resp, data = client.call("POST", "/users", b"", {"Accept": "application/json"})
+            self.assertEqual(resp.status, 403)
+            self.assertEqual(json.loads(data), {"error": "In der Demo nicht möglich."})
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_500_when_a_page_breaks(self):
+        web = ui.from_env({"PK95_UI_PASSWORD": PASSWORD}, "1.5.1")
+        server = start(demo_router(), TOKEN, False, web)
+        client = Client(server.server_address[1])
+        try:
+            with mock.patch.object(web, "_login_page", side_effect=RuntimeError("kaputt")), self.assertLogs("pk95ad.http", "ERROR"):
+                resp, data = client.call("GET", "/login", headers={"Accept": "text/html"})
+            html = self.page(resp, data, 500, "Da ist etwas schiefgelaufen")
+            self.assertNotIn("kaputt", html)
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 class LoginLimitTest(unittest.TestCase):

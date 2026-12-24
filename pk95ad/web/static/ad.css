@@ -1,0 +1,40 @@
+/*
+ * PK95 AD: the little the PK95 Design blocks leave to the app. Colours only via var(--pk-…).
+ * Places marked MISSING are blocks the package could take over (list for PK95 Design).
+ */
+
+/* Lists without bullets inside a panel (services, links, inheritance) */
+.ad-plain { margin: 0; padding: 0; list-style: none; }
+
+/* Two groups of controls in one row: left and right (time servers, tabs and filters of the policy editor) */
+.ad-split { justify-content: space-between; }
+
+/* MISSING: indentation of a tree in a table (the OU tree). One step per level, at most eight. */
+.ad-tree { display: flex; align-items: flex-start; gap: var(--pk-space-2); min-width: 0; }
+.ad-tree > .pk-icon { flex: none; margin-top: 2px; color: var(--pk-muted); }
+.ad-depth-1 { padding-left: 16px; } .ad-depth-2 { padding-left: 32px; } .ad-depth-3 { padding-left: 48px; }
+.ad-depth-4 { padding-left: 64px; } .ad-depth-5 { padding-left: 80px; } .ad-depth-6 { padding-left: 96px; }
+.ad-depth-7 { padding-left: 112px; } .ad-depth-8 { padding-left: 128px; }
+@media (max-width: 640px) { [class*="ad-depth-"] { padding-left: 0; } }
+
+/* MISSING: output of a program (setup log, database check): monospace, scrolls inside, keeps its lines */
+.ad-log { max-height: 320px; margin: 0; overflow: auto; font: 12px/1.5 var(--pk-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The clock of the DC: big digits beside its state */
+.ad-clock { display: flex; flex-wrap: wrap; align-items: center; gap: var(--pk-space-4) var(--pk-space-6); }
+.ad-clock__time { font-size: 44px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+
+/* MISSING: an editor for long content (scripts): wide, tall, no wrapping inside a line */
+.ad-editor { min-height: 360px; font: 13px/1.5 var(--pk-mono); white-space: pre; overflow-wrap: normal; overflow-x: auto; tab-size: 4; }
+
+/* The container choice in the head of the inheritance panel */
+.ad-target { width: min(100%, 320px); }
+
+/* One setting of a policy: label, state and its editor below (a pk-more without the outer frame) */
+.ad-setting > summary { justify-content: space-between; flex-wrap: wrap; }
+.ad-setting > summary > span:first-of-type { flex: 1 1 240px; min-width: 0; }
+.ad-settings { display: grid; gap: var(--pk-space-2); }
+
+/* The groups and lists of the policy editor lie on the page: they get the panel's ground, like the sticky action
+   column of their tables (MISSING: pk-more as a panel of its own on the page) */
+[data-gpo-editor] .pk-more { background: var(--pk-panel); }
