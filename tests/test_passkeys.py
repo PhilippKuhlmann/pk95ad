@@ -664,7 +664,7 @@ class PasskeyHttpTest(unittest.TestCase):
         resp, page = self.client.call("GET", "/account", headers={"Cookie": sid})
         self.assertEqual(resp.status, 200)
         page = page.decode()
-        self.assertIn("<title>Passkeys · PK95 AD</title>", page)
+        self.assertIn("<title>PK95 AD - Passkeys</title>", page)
         self.assertIn('data-page="account"', page)
         self.assertIn('href="/account"', page)
         self.assertIn(f'<meta name="csrf-token" content="{csrf}">', page)

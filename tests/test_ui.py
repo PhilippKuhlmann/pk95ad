@@ -206,7 +206,7 @@ class UiTest(unittest.TestCase):
         self.assertEqual(resp.getheader("Cache-Control"), "no-store")
         self.assertEqual(resp.getheader("X-Frame-Options"), "DENY")
         html = data.decode()
-        self.assertIn("<title>Benutzer · PK95 AD</title>", html)
+        self.assertIn("<title>PK95 AD - Benutzer</title>", html)
         self.assertIn(f'<meta name="csrf-token" content="{csrf}">', html)
         self.assertIn(f'<input type="hidden" name="csrf_token" value="{csrf}">', html)  # logout form
         self.assertRegex(html, r'<a href="/users" aria-current="page"')
