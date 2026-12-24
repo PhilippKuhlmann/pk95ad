@@ -170,8 +170,9 @@ class DemoTest(unittest.TestCase):
         html = data.decode()
         self.assertEqual(resp.status, 200)
         self.assertIn("data-demo-login", html)
-        self.assertIn("<strong>demo</strong>", html)
-        self.assertIn("<strong>pk95-demo-2026</strong>", html)
+        self.assertIn('name="username" value="demo"', html)
+        self.assertIn("<dd>pk95-demo-2026</dd>", html)
+        self.assertIn('value="pk95-demo-2026"', html)
         self.assertNotIn("PK95:DEMO", html)
         # the passkey button stays hidden: its options answer 403 (test_passkeys_are_locked)
 

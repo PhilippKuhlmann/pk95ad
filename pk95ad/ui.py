@@ -42,6 +42,7 @@ WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 
 SESSION_COOKIE = "pk95ad_session"
 LOGIN_COOKIE = "pk95ad_login"
+DEMO_LOGIN = ("demo", "pk95-demo-2026")  # demo.USER and demo.PASSWORD, filled in on the login page of the demo
 SESSION_IDLE = 12 * 3600        # seconds without a request
 SESSION_MAX = 24 * 3600         # seconds after the login, however active
 MAX_SESSIONS = 200
@@ -680,7 +681,9 @@ class Ui:
             text = text.replace("<!-- PK95:ERROR (only after a failed login) -->", "").replace("<!-- /PK95:ERROR -->", "")
         else:
             text = _region(text, "PK95:ERROR", "/PK95:ERROR", "")
-        body = fill(text, {"__CSRF__": token, "__USERNAME__": esc(username), "__ERROR__": esc(error)})
+        user, password = DEMO_LOGIN if self.demo else ("", "")
+        body = fill(text, {"__CSRF__": token, "__USERNAME__": esc(username or user), "__PASSWORD__": esc(password),
+                           "__ERROR__": esc(error)})
         headers = list(PAGE_HEADERS) + [self._cookie(LOGIN_COOKIE, token, "/login", 900, self._secure(req))]
         return Response(status, body, HTML, headers=headers)
 
