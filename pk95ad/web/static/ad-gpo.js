@@ -608,7 +608,7 @@
         $('[data-editor-title]', editor).textContent = 'Einstellungen von ' + g.name;
         $('[data-editor-sub]', editor).textContent = `Status: ${GPO_STATUS[g.status] || g.status}. Windows-Rechner übernehmen gespeicherte Einstellungen bei der nächsten Aktualisierung (etwa alle 90 Minuten oder mit gpupdate).`;
         for (const scope of ['computer', 'user']) {
-            $(`[data-tab-count="${scope}"]`, editor).textContent = `${tabCount(scope)} konfiguriert`;
+            showTabCount(scope);
             const panel = $(`[data-panel="${scope}"]`, editor);
             const was = keepOpen ? Object.fromEntries($$('details[data-gpo-group], details[data-gpp-section]', panel).map((d) => [d.dataset.gpoGroup || 'gpp:' + d.dataset.gppSection, d.open])) : {};
             const groups = [];
@@ -653,11 +653,17 @@
         }
         updateCount();
     }
+    /** the count on a tab; on a phone only the number, so both tabs fit beside each other */
+    function showTabCount(scope) {
+        const n = tabCount(scope);
+        $(`[data-tab-count="${scope}"]`, editor).innerHTML = `${n}<span class="pk-only-large"> konfiguriert</span>`;
+        $(`[data-tab="${scope}"]`, editor).setAttribute('aria-label', `${scope === 'user' ? 'Benutzer' : 'Computer'}, ${n} konfiguriert`);
+    }
     function updateCount() {
         const c = changes();
         $('[data-change-count]', editor).textContent = c === 0 ? 'Keine Änderungen' : (c === 1 ? '1 Änderung' : c + ' Änderungen');
         $('[data-act="discard"]', editor).hidden = c === 0;
-        for (const scope of ['computer', 'user']) $(`[data-tab-count="${scope}"]`, editor).textContent = `${tabCount(scope)} konfiguriert`;
+        for (const scope of ['computer', 'user']) showTabCount(scope);
     }
     function selectTab(scope) {
         ed.tab = scope;
@@ -671,53 +677,53 @@
 
     // --- open, change, save
 
-    async function loadPreferences(id) {
-        ed.gpp = {};
-        ed.supported = {};
+    /** the four lists of a policy into st (the state being loaded, not yet the open one) */
+    async function loadPreferences(st, id) {
         await Promise.all(KINDS.map(async (k) => {
-            ed.gpp[k.key] = [];
-            ed.supported[k.key] = false;
+            st.gpp[k.key] = [];
+            st.supported[k.key] = false;
             try {
                 const answer = await api(`/api/gpos/${enc(id)}/${k.endpoint}`);
-                ed.supported[k.key] = true;
-                ed.gpp[k.key] = (answer.items || []).map((item) => toRow(k, item));
-            } catch (e) { if (e.status === 401 || e.status === 0) throw e; /* a list this PK95 AD does not have stays unsupported */ }
+                st.supported[k.key] = true;
+                st.gpp[k.key] = (answer.items || []).map((item) => toRow(k, item));
+            } catch (e) { if (e.status !== 404) throw e; /* a list this PK95 AD does not have stays unsupported */ }
         }));
-        ed.gppOriginal = clone(ed.gpp);
+        st.gppOriginal = clone(st.gpp);
     }
     /** security groups for the conditions; members for local groups (users and security groups) */
-    async function loadOptions() {
+    async function loadOptions(st) {
         const [groups, users] = await Promise.all([api('/api/groups?type=security'), api('/api/users')]);
         const opts = {};
         for (const g of groups?.items || []) opts[g.id] = { value: String(g.id), label: String(g.name), hint: String(g.ou_path || '') };
-        for (const rows of Object.values(ed.gpp)) for (const r of rows) if (r.group !== '' && !opts[r.group]) opts[r.group] = { value: r.group, label: r.group_name || r.group };
-        ed.groupOptions = Object.values(opts);
+        for (const rows of Object.values(st.gpp)) for (const r of rows) if (r.group !== '' && !opts[r.group]) opts[r.group] = { value: r.group, label: r.group_name || r.group };
+        st.groupOptions = Object.values(opts);
         const members = {};
         for (const u of users?.items || []) members[u.id] = { value: String(u.id), label: String(u.display_name || u.username || ''), hint: String(u.username || ''), group: 'Benutzer' };
         for (const g of groups?.items || []) members[g.id] = { value: String(g.id), label: String(g.name), hint: String(g.ou_path || ''), group: 'Gruppen' };
-        for (const r of ed.gpp.local_groups || []) for (const [id, name] of Object.entries(r.names)) if (!members[id]) members[id] = { value: id, label: name || id, group: 'Andere' };
-        ed.memberOptions = Object.values(members);
+        for (const r of st.gpp.local_groups || []) for (const [id, name] of Object.entries(r.names)) if (!members[id]) members[id] = { value: id, label: name || id, group: 'Andere' };
+        st.memberOptions = Object.values(members);
     }
 
+    /** loads everything of a policy first; only then it becomes the open one. False when something failed: the
+     *  open policy (if any) stays as it is, with what was saved marked as saved. */
     async function openSettings(id, push = true) {
-        let g;
+        let fresh;
         try {
-            g = await api('/api/gpos/' + enc(id));
+            const g = await api('/api/gpos/' + enc(id));
             if (!catalog.length) {
                 const c = await api('/api/gpos/catalog');
                 catalog = (Array.isArray(c) ? c : []).filter((i) => i && i.key && i.type);
             }
-        } catch (e) { fail(e); return; }
-        const settings = {};
-        for (const item of catalog) settings[item.key] = toForm(item, (g.settings || {})[item.key]);
-        const fresh = { id, gpo: g, settings, original: clone(settings), other: g.other_settings || {}, errors: {}, tab: 'computer', gpp: {}, gppOriginal: {}, supported: {}, groupOptions: [], memberOptions: [] };
+            const settings = {};
+            for (const item of catalog) settings[item.key] = toForm(item, (g.settings || {})[item.key]);
+            fresh = { id, gpo: g, settings, original: clone(settings), other: g.other_settings || {}, errors: {}, tab: 'computer', gpp: {}, gppOriginal: {}, supported: {}, groupOptions: [], memberOptions: [] };
+            await loadPreferences(fresh, id);
+            await loadOptions(fresh);
+        } catch (e) { fail(e); return false; }
+        const g = fresh.gpo;
         const reopen = ed && ed.id === id;
         const tab = reopen ? ed.tab : null;
         ed = fresh;
-        try {
-            await loadPreferences(id);
-            await loadOptions();
-        } catch (e) { fail(e); ed = null; return; }
         if (!reopen) {
             search.value = '';
             onlyConfigured.checked = false;
@@ -731,6 +737,7 @@
         document.title = 'Einstellungen von ' + g.name + ' · PK95 AD';
         if (push) history.pushState({ settings: id }, '', '/gpo?einstellungen=' + enc(id));
         if (!reopen) window.scrollTo(0, 0);
+        return true;
     }
     async function closeSettings(push = true) {
         if (ed && changes() > 0) {
@@ -871,8 +878,9 @@
                 }
             }
             toast('success', 'Einstellungen gespeichert. Windows-Rechner übernehmen sie bei der nächsten Aktualisierung (etwa alle 90 Minuten oder mit gpupdate).');
-            // read everything back, so the page shows what the policy now holds
-            await openSettings(id, false);
+            // read everything back, so the page shows what the policy now holds; if that fails, the page keeps what
+            // was entered, now marked as saved (the originals above), and the message says why it could not reload
+            if (!await openSettings(id, false)) renderEditor();
         });
     }
 

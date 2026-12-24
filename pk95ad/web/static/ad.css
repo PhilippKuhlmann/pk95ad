@@ -38,3 +38,6 @@
 /* The groups and lists of the policy editor lie on the page: they get the panel's ground, like the sticky action
    column of their tables (MISSING: pk-more as a panel of its own on the page) */
 [data-gpo-editor] .pk-more { background: var(--pk-panel); }
+
+/* A check box in the filter bar stands centred beside the search field */
+.pk-filters > .pk-check { align-self: center; margin: 0; }

@@ -107,7 +107,11 @@
 
 .pk-tile { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-panel); box-shadow: var(--pk-shadow); text-decoration: none; transition: border-color .15s; }
 .pk .pk-tile { color: var(--pk-ink); }
-a.pk-tile:hover { border-color: var(--pk-blue); }
+a.pk-tile:hover, button.pk-tile:hover { border-color: var(--pk-blue); }
+/* Kachel als Filter: ein Klick zeigt nur diese Einträge, noch einer alle */
+button.pk-tile { width: 100%; font: inherit; text-align: left; cursor: pointer; }
+button.pk-tile[aria-pressed="true"] { border-color: var(--pk-blue); background: var(--pk-blue-bg); }
+.pk-tile :is(b, small) { min-width: 0; overflow-wrap: anywhere; }
 .pk-tile__icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: var(--pk-radius-badge); background: var(--pk-gray-bg); color: var(--pk-gray-ink); }
 .pk-tile__icon .pk-icon { width: 18px; height: 18px; }
 .pk-tile__icon--green { background: var(--pk-green-bg); color: var(--pk-green-ink); }
@@ -169,7 +173,7 @@ a.pk-tile:hover { border-color: var(--pk-blue); }
   .pk-table--stack tbody tr:first-child { border-top: 0; }
   .pk-table--stack td { width: auto; padding: 2px 0; border: 0; text-align: left; white-space: normal; }
   .pk-table--stack td[data-label] { display: flow-root; padding-left: 112px; }
-  .pk-table--stack td[data-label]::before { content: attr(data-label); float: left; width: 104px; margin-left: -112px; color: var(--pk-muted); font: 400 var(--pk-text)/1.5 var(--pk-font); overflow-wrap: anywhere; }
+  .pk-table--stack td[data-label]::before { content: attr(data-label); float: left; width: 104px; margin-left: -112px; color: var(--pk-muted); font: 400 var(--pk-text)/1.5 var(--pk-font); overflow-wrap: anywhere; hyphens: auto; }
   .pk-table--stack td.pk-table__act { position: absolute; top: 6px; right: 8px; padding: 0; }
   .pk-table--stack td:first-child { padding-right: 88px; }
   .pk-table--stack tr:has(> .pk-table__act > .pk-iconbtn:nth-of-type(3)) > td:first-child { padding-right: 120px; }
@@ -480,6 +484,8 @@ textarea.pk-input { display: block; min-height: 84px; max-height: 50dvh; resize:
 
 /* ---- Meldung unten rechts, Kurzhinweis ---- */
 .pk-toasts { position: fixed; inset: auto 16px 16px auto; z-index: 80; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(384px, calc(100vw - 32px)); margin: 0; padding: 0; border: 0; background: none; overflow: visible; pointer-events: none; }
+/* above the save bar of the page, so Speichern stays free */
+body:has(.pk-savebar) .pk-toasts { bottom: 100px; }
 .pk-toast { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius-panel); background: var(--pk-panel); color: var(--pk-ink-2); font: 400 var(--pk-text)/1.5 var(--pk-font); box-shadow: var(--pk-shadow-menu); pointer-events: auto; }
 .pk-toasts .pk-toast { animation: pk-toast .2s ease-out; }
 .pk-toast > span { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: var(--pk-radius); background: var(--pk-green-bg); color: var(--pk-green-ink); }

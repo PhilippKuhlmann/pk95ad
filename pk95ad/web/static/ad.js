@@ -169,13 +169,27 @@
     // ------------------------------------------------------------------ field errors
 
     // The server's message stands under its field: setCustomValidity, then pk95-ui shows it like its own check.
-    // It goes away with the next input (this listener runs before pk95-ui's, which then sees a valid field).
+    // Any input in the form clears all of the server's messages there: one answer refused the whole form, and a
+    // field nobody touches must not keep blocking it. This listener runs before pk95-ui's; for the other fields a
+    // change event that does not bubble lets pk95-ui take their message away too.
+    let clearing = false;
     for (const name of ['input', 'change']) {
         window.addEventListener(name, (e) => {
-            const el = e.target;
-            if (el?.dataset?.serverError !== undefined) { el.setCustomValidity(''); delete el.dataset.serverError; }
-            const slot = el?.form && el.name ? el.form.querySelector(`[data-error-for="${CSS.escape(el.name)}"]`) : null;
-            if (slot) slot.hidden = true;
+            const form = e.target?.form;
+            if (clearing || !form) return;
+            $$('[data-error-for]', form).forEach((slot) => { slot.hidden = true; });
+            const stale = [...form.elements].filter((el) => el.dataset.serverError !== undefined);
+            if (!stale.length) return;
+            clearing = true;
+            try {
+                for (const el of stale) {
+                    el.setCustomValidity('');
+                    delete el.dataset.serverError;
+                    if (el !== e.target) el.dispatchEvent(new Event('change'));
+                }
+            } finally {
+                clearing = false;
+            }
         }, true);
     }
 
@@ -235,8 +249,15 @@
         $('[data-logged-out]', dialog)?.remove();
         delete dialog.dataset.dirty;
         dialog.showModal();
+        // long content (scripts) starts at its first line and column, not where setting the value left the caret
+        const top = () => $$('textarea', dialog).forEach((t) => {
+            if (!t.disabled) t.setSelectionRange(0, 0);
+            t.scrollTop = 0;
+            t.scrollLeft = 0;
+        });
+        top();
         const first = $('.pk-dialog__body input:not([type="hidden"]):not([disabled]):not([type="checkbox"]), .pk-dialog__body textarea:not([disabled])', dialog);
-        if (first && !first.closest('[hidden], details:not([open])')) setTimeout(() => first.focus());
+        if (first && !first.closest('[hidden], details:not([open])')) setTimeout(() => { first.focus(); top(); });
     }
     const closeDialog = (dialog) => { delete dialog.dataset.dirty; dialog.close(); };
 

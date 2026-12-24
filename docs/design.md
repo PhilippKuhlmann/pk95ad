@@ -233,7 +233,7 @@ Windows clients ignore the change.
 ## Web interface (standalone, optional)
 
 Under PK95 Core, Core shows the AD pages. Without Core the app can serve the same pages itself, in PK95 Design (the
-package `ui/` of PK95 Design at commit 547e17d copied unchanged to `pk95ad/web/ui`, of `logos/` and `plans/` only AD's
+package `ui/` of PK95 Design at commit 062050f copied unchanged to `pk95ad/web/ui`, of `logos/` and `plans/` only AD's
 own files, served under `/ui/`; every link carries `?v=<version>`, so an update never shows old styles). It is **off unless configured**: only `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH`
 (bcrypt, `python3-bcrypt` in the image) switch it on, optionally with `PK95_UI_USER` (default `admin`). Without them
 `httpapi` never calls into `ui.py`: `/` and every route answer as before, in Core mode too.
