@@ -1396,8 +1396,9 @@
             const idmap = domain.idmap && typeof domain.idmap === 'object' ? domain.idmap : null;
             // problems on top, each with the way to the fix where there is one
             const problems = [];
-            if (samba.state && !['running', 'starting', 'restarting'].includes(samba.state)) {
-                problems.push(`<div class="pk-note pk-note--red" role="alert"><div><b>Samba läuft nicht</b>Zustand: ${esc((SAMBA_STATES[samba.state] || [samba.state])[0])}${samba.last_exit ? '. Zuletzt beendet: ' + esc(samba.last_exit) : ''}. Ohne Samba meldet sich kein Rechner an.</div></div>`);
+            // stopped on purpose is no failure (badges.html: Gestoppt grey); the backup stop needs no notice at all
+            if (samba.state === 'stopped') {
+                problems.push(`<div class="pk-note pk-note--yellow"><div><b>Samba ist gestoppt</b>${samba.last_exit ? 'Zuletzt beendet: ' + esc(samba.last_exit) + '. ' : ''}Solange Samba steht, meldet sich kein Rechner an.</div></div>`);
             }
             if (ntp.available === false) {
                 problems.push(`<div class="pk-note pk-note--yellow" data-ntp-warning><div><b>Zeitdienst (NTP) nicht verfügbar</b>${esc(ntp.message || 'PK95 AD kann die Zeit nicht an die Domänenmitglieder verteilen.')} Windows-Rechner der Domäne holen ihre Zeit vom Domänencontroller; ohne NTP laufen ihre Uhren auseinander und die Anmeldung (Kerberos) scheitert ab fünf Minuten Abweichung.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="#uhrzeit">Zur Uhrzeit</a></div>`);
